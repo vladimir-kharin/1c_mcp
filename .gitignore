@@ -232,3 +232,5 @@ docs/
 .1c-devbase.ps1
 .1c-devbase.bat
 CLAUDE.md
+.agents/
+.codex/

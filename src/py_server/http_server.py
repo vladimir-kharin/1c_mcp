@@ -691,7 +691,9 @@ class MCPHttpServer:
 			if state:
 				params["state"] = state
 			
-			redirect_url = f"{redirect_uri}?{urlencode(params)}"
+			# У redirect_uri могут быть свои параметры запроса (RFC 6749, п. 3.1.2)
+			separator = "&" if "?" in redirect_uri else "?"
+			redirect_url = f"{redirect_uri}{separator}{urlencode(params)}"
 			
 			logger.info(f"Authorization code выдан для пользователя {username}, redirect: {redirect_uri}")
 			return RedirectResponse(url=redirect_url, status_code=302)

@@ -294,13 +294,16 @@ class FtpFileTransport:
         if parts.scheme.lower() != "ftp":
             raise ValueError(f"FtpFileTransport ожидает адрес ftp://, получено: {url!r}")
 
+        # url нужен только для сообщений и лога, поэтому пароль в нём закрыт
         self.url = url.strip()
+        if parts.password:
+            self.url = self.url.replace(f":{parts.password}@", ":***@", 1)
         self.host = parts.hostname or ""
         self.port = parts.port or 21
         self.user = unquote(parts.username) if parts.username else ""
         self.password = unquote(parts.password) if parts.password else ""
         if not self.host:
-            raise ValueError(f"В FTP-адресе не указан хост: {url!r}")
+            raise ValueError(f"В FTP-адресе не указан хост: {self.url!r}")
 
         base = parts.path.rstrip("/")
         self.in_dir = f"{base}/in"

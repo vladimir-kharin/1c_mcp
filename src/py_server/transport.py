@@ -288,18 +288,29 @@ class FtpFileTransport:
             poll_interval: Как часто (сек) проверять появление ответа в out/.
             timeout: Сколько (сек) ждать ответ, затем TimeoutError.
         """
+        import re
         from urllib.parse import urlsplit, unquote
 
-        parts = urlsplit(url.strip())
+        # url нужен только для сообщений и лога, поэтому пароль в нём закрыт: это всё от первого ":" после схемы
+        # до последней "@". По разбору urlsplit закрывать нельзя: незакодированные "/", "#" и "?" в имени
+        # пользователя и пароле он считает концом адреса сервера
+        self.url = re.sub(r"(?s)^([^:]*:[^:]*):.*@", r"\1:***@", url.strip())
+        try:
+            parts = urlsplit(url.strip())
+            self.port = parts.port or 21
+        except ValueError:
+            # Текст исключения urlsplit цитирует части адреса, среди них может быть пароль. Свою ошибку поднимаем
+            # вне блока except, иначе исходная останется её контекстом и попадёт в лог
+            parts = None
+        if parts is None:
+            raise ValueError(
+                f"FTP-адрес не разобран: {self.url!r}. Проверьте адрес сервера и порт; спецсимволы в имени "
+                "пользователя и пароле нужно кодировать (например, / как %2F)"
+            )
         if parts.scheme.lower() != "ftp":
-            raise ValueError(f"FtpFileTransport ожидает адрес ftp://, получено: {url!r}")
+            raise ValueError(f"FtpFileTransport ожидает адрес ftp://, получено: {self.url!r}")
 
-        # url нужен только для сообщений и лога, поэтому пароль в нём закрыт
-        self.url = url.strip()
-        if parts.password:
-            self.url = self.url.replace(f":{parts.password}@", ":***@", 1)
         self.host = parts.hostname or ""
-        self.port = parts.port or 21
         self.user = unquote(parts.username) if parts.username else ""
         self.password = unquote(parts.password) if parts.password else ""
         if not self.host:

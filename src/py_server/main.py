@@ -251,7 +251,12 @@ async def main():
 	
 	# Отладочная информация через logger (подчиняется уровню логирования)
 	logger.debug(f"Режим работы: {args.mode}")
-	logger.debug(f"Аргументы: {args}")
+	# Пароль и код разрешения из командной строки в лог не выводим
+	shown_args = {
+		name: "***" if value and name in ("onec_password", "onec_unlock_code") else value
+		for name, value in vars(args).items()
+	}
+	logger.debug(f"Аргументы: {argparse.Namespace(**shown_args)}")
 	logger.debug(f"Python версия: {sys.version}")
 	logger.debug(f"Рабочая директория: {os.getcwd()}")
 	

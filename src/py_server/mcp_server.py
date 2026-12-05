@@ -11,7 +11,7 @@ from mcp.server.models import InitializationOptions
 from mcp.server.lowlevel import NotificationOptions
 from mcp import types
 
-from .onec_client import OneCClient, create_onec_client
+from .onec_client import OneCClient, create_onec_client, mask_unlock_code
 from .config import Config
 
 
@@ -118,7 +118,7 @@ class MCPProxy:
 				return result
 			except Exception as e:
 				# str() у таймаутов httpx пустой — подставляем имя класса и подсказку
-				detail = str(e).strip() or "нет текста ошибки (обычно это таймаут ожидания ответа 1С)"
+				detail = mask_unlock_code(str(e)).strip() or "нет текста ошибки (обычно это таймаут ожидания ответа 1С)"
 				logger.error(f"Ошибка при вызове инструмента {name}: {type(e).__name__}: {detail}")
 				return types.CallToolResult(
 					isError=True,
@@ -192,7 +192,7 @@ class MCPProxy:
 			except Exception as e:
 				logger.error(f"Ошибка при получении промпта {name}: {e}")
 				return types.GetPromptResult(
-					description=f"Ошибка получения промпта: {str(e)}",
+					description=f"Ошибка получения промпта: {mask_unlock_code(str(e))}",
 					messages=[]
 				)
 	

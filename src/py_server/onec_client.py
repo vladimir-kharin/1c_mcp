@@ -7,6 +7,7 @@ OneCClient — транспортно-независимое ядро: форм�
 
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 import httpx
 from mcp import types
@@ -20,6 +21,17 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_UC_QUERY_RE = re.compile(r"([?&]uc=)[^&#'\"\s]+", re.IGNORECASE)
+
+
+def mask_unlock_code(text: str) -> str:
+    """Заменить в тексте значение параметра uc (код разрешения) на ***.
+
+    Нужно для текстов ошибок, которые уходят клиенту: текст
+    httpx.HTTPStatusError содержит полный URL запроса к 1С.
+    """
+    return _UC_QUERY_RE.sub(r"\1***", text)
 
 
 class OneCClient:

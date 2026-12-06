@@ -190,9 +190,10 @@ class MCPProxy:
 				result = await onec_client.get_prompt(name, arguments)
 				return result
 			except Exception as e:
-				logger.error(f"Ошибка при получении промпта {name}: {e}")
+				detail = mask_unlock_code(str(e))
+				logger.error(f"Ошибка при получении промпта {name}: {detail}")
 				return types.GetPromptResult(
-					description=f"Ошибка получения промпта: {mask_unlock_code(str(e))}",
+					description=f"Ошибка получения промпта: {detail}",
 					messages=[]
 				)
 	

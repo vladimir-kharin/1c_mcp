@@ -253,7 +253,7 @@ async def main():
 	logger.debug(f"Режим работы: {args.mode}")
 	# Пароль и код разрешения из командной строки в лог не выводим
 	shown_args = {
-		name: "***" if value and name in ("onec_password", "onec_unlock_code") else value
+		name: "***" if value is not None and name in ("onec_password", "onec_unlock_code") else value
 		for name, value in vars(args).items()
 	}
 	logger.debug(f"Аргументы: {argparse.Namespace(**shown_args)}")

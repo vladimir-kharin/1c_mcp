@@ -160,6 +160,7 @@ class Config(BaseSettings):
 	class Config:
 		env_file = ".env"
 		env_prefix = "MCP_"
+		extra = "ignore"  # посторонние ключи .env (например, NO_PROXY) не ошибка
 ```
 
 **Функция `get_config() -> Config`:**

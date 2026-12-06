@@ -288,19 +288,35 @@ class FtpFileTransport:
             poll_interval: Как часто (сек) проверять появление ответа в out/.
             timeout: Сколько (сек) ждать ответ, затем TimeoutError.
         """
+        import re
         from urllib.parse import urlsplit, unquote
 
-        parts = urlsplit(url.strip())
+        # url нужен только для сообщений и лога, поэтому пароль в нём закрыт: это всё от первого ":" после схемы
+        # до последней "@". По разбору urlsplit закрывать нельзя: незакодированные "/", "#" и "?" в имени
+        # пользователя и пароле он считает концом адреса сервера
+        self.url = re.sub(r"(?s)^([^:]*:[^:]*):.*@", r"\1:***@", url.strip())
+        try:
+            parts = urlsplit(url.strip())
+            self.port = parts.port or 21
+        except ValueError:
+            # Текст исключения urlsplit цитирует части адреса, среди них может быть пароль. Свою ошибку поднимаем
+            # вне блока except, иначе исходная останется её контекстом и попадёт в лог
+            parts = None
+        if parts is None:
+            # Сам адрес в текст не идёт: раз он не разобран, границы пароля неизвестны (пропущенная или набранная
+            # другим знаком "@"), и закрыть его в self.url было нечем
+            raise ValueError(
+                "FTP-адрес папки обмена не разобран. Проверьте адрес сервера и порт; спецсимволы в имени "
+                "пользователя и пароле нужно кодировать (например, / как %2F)"
+            )
         if parts.scheme.lower() != "ftp":
-            raise ValueError(f"FtpFileTransport ожидает адрес ftp://, получено: {url!r}")
+            raise ValueError(f"FtpFileTransport ожидает адрес ftp://, получено: {self.url!r}")
 
-        self.url = url.strip()
         self.host = parts.hostname or ""
-        self.port = parts.port or 21
         self.user = unquote(parts.username) if parts.username else ""
         self.password = unquote(parts.password) if parts.password else ""
         if not self.host:
-            raise ValueError(f"В FTP-адресе не указан хост: {url!r}")
+            raise ValueError(f"В FTP-адресе не указан хост: {self.url!r}")
 
         base = parts.path.rstrip("/")
         self.in_dir = f"{base}/in"

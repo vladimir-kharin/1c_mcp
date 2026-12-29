@@ -3,11 +3,11 @@
 import asyncio
 import json
 import logging
-from typing import Dict, Any, Optional
+from typing import Callable, Dict, Any, List, Optional
 from contextlib import asynccontextmanager
 from urllib.parse import urlencode, parse_qs, urlparse
 
-from fastapi import FastAPI, Request, Response, HTTPException, Form
+from fastapi import FastAPI, Request, Response, HTTPException, Form, Query
 from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
@@ -31,9 +31,10 @@ logger = logging.getLogger(__name__)
 class OAuth2BearerMiddleware(BaseHTTPMiddleware):
 	"""Middleware для проверки Bearer токенов в режиме OAuth2."""
 	
-	def __init__(self, app, oauth2_service: Optional[OAuth2Service], auth_mode: str):
+	def __init__(self, app, oauth2_service: Optional[OAuth2Service], auth_mode: str, is_own_resource: Callable[[str, Request], bool]):
 		super().__init__(app)
 		self.oauth2_service = oauth2_service
+		self.is_own_resource = is_own_resource
 		self.auth_mode = auth_mode
 		self.protected_paths = ["/mcp/", "/sse"]
 	
@@ -64,7 +65,7 @@ class OAuth2BearerMiddleware(BaseHTTPMiddleware):
 		# Валидируем токен только через хранилище OAuth2.
 		# Самодостаточные токены вида simple_base64(login:password) больше не принимаются:
 		# они не отзываются при логауте и переживают перезапуск прокси.
-		creds = self.oauth2_service.validate_access_token(token)
+		creds = self.oauth2_service.validate_access_token(token, lambda resource: self.is_own_resource(resource, request))
 
 		if not creds:
 			return JSONResponse(
@@ -130,7 +131,8 @@ class MCPHttpServer:
 		self.app.add_middleware(
 			OAuth2BearerMiddleware,
 			oauth2_service=self.oauth2_service,
-			auth_mode=config.auth_mode
+			auth_mode=config.auth_mode,
+			is_own_resource=self._is_own_resource
 		)
 		
 		# Монтируем транспорты
@@ -427,6 +429,42 @@ class MCPHttpServer:
 
 		return False
 
+	def _is_own_resource(self, resource: str, request: Request) -> bool:
+		"""Проверить, что параметр resource (RFC 8707) указывает на этот прокси.
+
+		Клиенты передают адрес из метаданных или адрес подключения (/mcp/, /sse),
+		поэтому сравниваются хост и порт, а путь — только если он есть в MCP_PUBLIC_URL.
+		Без MCP_PUBLIC_URL адрес берётся из заголовка Host. Схема тогда не сверяется:
+		за reverse-прокси без X-Forwarded-Proto она отличается от внешней.
+		"""
+		own = self.config.public_url or f"//{request.headers.get('host', '')}"
+
+		def host_and_port(url):
+			# 80 и 443 считаем портами по умолчанию: клиенты их опускают
+			port = None if url.port in (80, 443) else url.port
+			return (url.hostname or "").encode("idna"), port
+
+		try:
+			requested, expected = urlparse(resource), urlparse(own)
+			if (requested.scheme not in ("http", "https")
+					or not requested.hostname
+					or host_and_port(requested) != host_and_port(expected)):
+				return False
+		except ValueError:
+			return False
+
+		if expected.scheme and requested.scheme != expected.scheme:
+			return False
+		base_path = expected.path.rstrip("/")
+		return (requested.path.rstrip("/") + "/").startswith(base_path + "/")
+
+	def _are_own_resources(self, resources: Optional[List[str]], request: Request) -> bool:
+		"""Проверить все значения resource из запроса кода или токена. Без параметра — успех."""
+		foreign = [r for r in resources or [] if r and not self._is_own_resource(r, request)]
+		if foreign:
+			logger.warning(f"Отклонён запрос токена для другого ресурса: {foreign}")
+		return not foreign
+
 	def _register_oauth2_routes(self):
 		"""Регистрация OAuth2 маршрутов."""
 
@@ -514,7 +552,8 @@ class MCPHttpServer:
 			redirect_uri: str = None,
 			state: str = None,
 			code_challenge: str = None,
-			code_challenge_method: str = None
+			code_challenge_method: str = None,
+			resource: List[str] = Query(None)
 		):
 			"""Authorization endpoint - показывает форму логина."""
 			# Валидация параметров
@@ -543,12 +582,19 @@ class MCPHttpServer:
 					status_code=400
 				)
 
+			if not self._are_own_resources(resource, request):
+				return HTMLResponse(
+					content="<html><body><h1>Ошибка</h1><p>invalid_target: параметр resource указывает не на этот MCP-сервер</p></body></html>",
+					status_code=400
+				)
+
 			# Сохраняем параметры в query для формы
 			query_params = urlencode({
 				"redirect_uri": redirect_uri,
 				"state": state or "",
-				"code_challenge": code_challenge
-			})
+				"code_challenge": code_challenge,
+				"resource": resource or []
+			}, doseq=True)
 			
 			# HTML форма для ввода креденшилов 1С
 			html_content = f"""
@@ -593,7 +639,8 @@ class MCPHttpServer:
 			password: str = Form(""),
 			redirect_uri: str = None,
 			state: str = None,
-			code_challenge: str = None
+			code_challenge: str = None,
+			resource: List[str] = Query(None)
 		):
 			"""Обработка формы логина и выдача authorization code."""
 			if not all([redirect_uri, code_challenge]):
@@ -606,6 +653,12 @@ class MCPHttpServer:
 				logger.warning(f"Отклонён redirect_uri, отсутствующий в MCP_OAUTH2_ALLOWED_REDIRECT_URIS: {redirect_uri}")
 				return HTMLResponse(
 					content="<html><body><h1>Ошибка</h1><p>redirect_uri не входит в список разрешённых</p></body></html>",
+					status_code=400
+				)
+
+			if not self._are_own_resources(resource, request):
+				return HTMLResponse(
+					content="<html><body><h1>Ошибка</h1><p>invalid_target: параметр resource указывает не на этот MCP-сервер</p></body></html>",
 					status_code=400
 				)
 
@@ -684,7 +737,8 @@ class MCPHttpServer:
 				login=username,
 				password=password,
 				redirect_uri=redirect_uri,
-				code_challenge=code_challenge
+				code_challenge=code_challenge,
+				resource=[r for r in resource or [] if r]
 			)
 			
 			# Формируем redirect URL
@@ -727,8 +781,16 @@ class MCPHttpServer:
 			redirect_uri: str = Form(None),
 			code_verifier: str = Form(None),
 			refresh_token: str = Form(None),
+			resource: List[str] = Form(None),
 		):
 			"""Token endpoint для обмена code на токены и обновления по refresh token."""
+
+			# До обмена: code и refresh token одноразовые, при отказе они не должны пропасть
+			if not self._are_own_resources(resource, request):
+				return JSONResponse(
+					status_code=400,
+					content={"error": "invalid_target", "error_description": "The resource parameter does not match this MCP server"}
+				)
 
 			# Password grant удалён: он выдавал неотзываемый токен simple_base64(login:password),
 			# который оседал в конфигах клиентов открытым текстом и обходил логаут.

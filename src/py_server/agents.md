@@ -310,8 +310,9 @@ class MCPProxy:
 
 ```python
 class OAuth2BearerMiddleware(BaseHTTPMiddleware):
-	def __init__(self, app, oauth2_service: Optional[OAuth2Service], auth_mode: str):
+	def __init__(self, app, oauth2_service: Optional[OAuth2Service], auth_mode: str, is_own_resource):
 		self.oauth2_service = oauth2_service
+		self.is_own_resource = is_own_resource
 		self.auth_mode = auth_mode
 		self.protected_paths = ["/mcp/", "/sse"]
 ```
@@ -322,6 +323,7 @@ class OAuth2BearerMiddleware(BaseHTTPMiddleware):
 2. Проверить, защищён ли путь (`/mcp/`, `/sse`)
 3. Извлечь `Authorization: Bearer <token>`
 4. Валидировать токен через `oauth2_service.validate_access_token()` — только по хранилищу OAuth2.
+   Токен, выданный для другого `resource` (RFC 8707), не принимается.
    Самодостаточные токены вида `simple_base64(username:password)` **не принимаются**: они не отзываются
    при логауте и переживают перезапуск прокси (удалены вместе с password grant)
 5. Установить креденшилы: `current_onec_credentials.set((login, password))`
@@ -394,6 +396,8 @@ class MCPHttpServer:
    - **Authorization Code Flow:**
      - `GET /authorize` → HTML форма логин/пароль
      - `POST /authorize` → валидация через 1С health, генерация code, редирект
+     - `resource` (RFC 8707) не этого прокси → 400 `invalid_target`, то же в `/token`; без `resource` токен считается выданным для прокси
+     - Сравнивает `_is_own_resource()`: схема, хост, порт и путь из `MCP_PUBLIC_URL`, без него хост и порт из заголовка `Host`
    
    - **Token endpoint:**
      - `POST /token` с `grant_type`:
@@ -457,12 +461,14 @@ class AuthCodeData:
 	redirect_uri: str
 	code_challenge: str  # PKCE S256
 	exp: datetime
+	resource: Optional[List[str]] = None  # RFC 8707
 
 @dataclass
 class AccessTokenData:
 	login: str
 	password: str
 	exp: datetime
+	resource: Optional[List[str]] = None
 
 @dataclass
 class RefreshTokenData:
@@ -470,6 +476,7 @@ class RefreshTokenData:
 	password: str
 	exp: datetime
 	rotation_counter: int = 0
+	resource: Optional[List[str]] = None
 ```
 
 #### Класс `OAuth2Store`
@@ -529,7 +536,7 @@ class OAuth2Service:
    - Генерация Protected Resource Metadata (RFC 9728)
    - Возвращает JSON с `resource`, `authorization_servers`, endpoints
 
-2. `generate_authorization_code(login, password, redirect_uri, code_challenge) -> str`
+2. `generate_authorization_code(login, password, redirect_uri, code_challenge, resource=None) -> str`
    - Генерация случайного кода (secrets.token_urlsafe)
    - Сохранение в store с TTL
 
@@ -550,8 +557,8 @@ class OAuth2Service:
    - Генерация новых access + refresh токенов
    - Инкремент rotation_counter
 
-6. `validate_access_token(token: str) -> Optional[Tuple[str, str]]`
-   - Проверка токена в store
+6. `validate_access_token(token: str, is_own_resource) -> Optional[Tuple[str, str]]`
+   - Проверка токена в store и его адресата
    - Возврат `(login, password)` или `None`
 
 **Особенности:**

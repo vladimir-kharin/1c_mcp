@@ -205,7 +205,7 @@ MCP_PUBLIC_URL=http://your-server:8000
 | `MCP_ONEC_USERNAME` | Имя пользователя | - | ✅ При `TRANSPORT=http` и `AUTH_MODE=none` |
 | `MCP_ONEC_PASSWORD` | Пароль | - | ✅ При `TRANSPORT=http` и `AUTH_MODE=none` |
 | `MCP_ONEC_SERVICE_ROOT` | Корень HTTP-сервиса | `mcp` | ❌ |
-| `MCP_ONEC_UNLOCK_CODE` | Код разрешения при блокировке начала сеансов, передаётся как `?uc=` (аналог ключа запуска `/UC`) | - | ❌ |
+| `MCP_ONEC_UNLOCK_CODE` | Код разрешения при блокировке начала сеансов, передаётся как `?uc=` (аналог ключа запуска `/UC`); в логе прокси заменяется на `***` | - | ❌ |
 
 ### Системный прокси и VPN (xray, v2rayN, Clash)
 

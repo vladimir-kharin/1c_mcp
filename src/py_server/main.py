@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from .config import get_config
 from .http_server import run_http_server
+from .onec_client import mask_unlock_code_in_log
 from .stdio_server import run_stdio_server
 
 
@@ -28,6 +29,7 @@ def setup_logging(level: str = "INFO"):
 			logging.StreamHandler(sys.stderr)  # Логи должны идти в stderr, не в stdout!
 		]
 	)
+	mask_unlock_code_in_log(None)
 
 
 def create_parser() -> argparse.ArgumentParser:

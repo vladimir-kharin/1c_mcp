@@ -20,7 +20,7 @@ from starlette.types import Scope, Receive, Send
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .mcp_server import MCPProxy, current_onec_credentials
-from .onec_client import mask_unlock_code
+from .onec_client import mask_unlock_code, mask_unlock_code_in_log
 from .config import Config
 from .auth import OAuth2Service, OAuth2Store
 
@@ -806,6 +806,8 @@ class MCPHttpServer:
 			# это позволяет строить корректные https-ссылки без MCP_PUBLIC_URL
 			forwarded_allow_ips="*"
 		)
+		# uvicorn.Config создаёт свои обработчики, записи в корневой они не передают
+		mask_unlock_code_in_log("uvicorn", "uvicorn.access")
 		
 		server = uvicorn.Server(config)
 		logger.debug(f"Запуск HTTP-сервера на {self.config.host}:{self.config.port}")

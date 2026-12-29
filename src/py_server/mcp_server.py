@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, AsyncIterator, Tuple
 from mcp.server import Server
 from mcp.server.models import InitializationOptions
 from mcp.server.lowlevel import NotificationOptions
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp import types
 
 from .onec_client import OneCClient, create_onec_client, mask_unlock_code
@@ -145,7 +146,7 @@ class MCPProxy:
 				return []
 		
 		@self.server.read_resource()
-		async def handle_read_resource(uri: str) -> types.ReadResourceResult:
+		async def handle_read_resource(uri: str) -> List[ReadResourceContents]:
 			"""Прочитать ресурс."""
 			ctx = self.server.request_context
 			onec_client: OneCClient = ctx.lifespan_context["onec_client"]
@@ -155,17 +156,12 @@ class MCPProxy:
 				result = await onec_client.read_resource(uri)
 				return result
 			except Exception as e:
-				logger.error(f"Ошибка при чтении ресурса {uri}: {e}")
-				# Возвращаем ReadResourceResult с ошибкой
-				return types.ReadResourceResult(
-					contents=[
-						types.TextResourceContents(
-							uri=str(uri),
-							mimeType="text/plain",
-							text=f"Ошибка чтения ресурса: {str(e)}"
-						)
-					]
-				)
+				# str() у таймаутов httpx пустой — подставляем имя класса и подсказку
+				detail = mask_unlock_code(str(e)).strip() or "нет текста ошибки (обычно это таймаут ожидания ответа 1С)"
+				logger.error(f"Ошибка при чтении ресурса {uri}: {type(e).__name__}: {detail}")
+				# Признака ошибки в результате resources/read нет, поэтому поднимаем исключение:
+				# SDK вернёт клиенту ошибку JSON-RPC с этим текстом
+				raise RuntimeError(f"Ошибка чтения ресурса {uri}: {type(e).__name__}: {detail}") from None
 		
 		@self.server.list_prompts()
 		async def handle_list_prompts() -> List[types.Prompt]:

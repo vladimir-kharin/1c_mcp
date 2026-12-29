@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 import httpx
+from pydantic import ValidationError
 from mcp import types
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 import base64
@@ -45,6 +46,8 @@ class OneCClient:
                 доставляющий строку JSON-RPC запроса и возвращающий строку ответа.
         """
         self._transport = transport
+        # Адрес ресурса в том виде, в каком его видит клиент -> адрес из 1С (см. read_resource)
+        self._resource_uris: Dict[str, str] = {}
 
     async def check_health(self) -> bool:
         """Проверить доступность 1С через текущий транспорт."""
@@ -170,12 +173,18 @@ class OneCClient:
 
         resources = []
         for resource_data in resources_data:
-            resource = types.Resource(
-                uri=resource_data["uri"],
-                name=resource_data.get("name", ""),
-                description=resource_data.get("description", ""),
-                mimeType=resource_data.get("mimeType")
-            )
+            try:
+                resource = types.Resource(
+                    uri=resource_data["uri"],
+                    name=resource_data.get("name", ""),
+                    description=resource_data.get("description", ""),
+                    mimeType=resource_data.get("mimeType")
+                )
+            except ValidationError:
+                # Один неверный адрес не должен скрывать остальные ресурсы
+                logger.warning(f"Ресурс пропущен, адрес не является URI: {resource_data.get('uri')!r}")
+                continue
+            self._resource_uris[str(resource.uri)] = resource_data["uri"]
             resources.append(resource)
 
         return resources
@@ -191,6 +200,13 @@ class OneCClient:
         """
         # MCP декоратор может передать сюда AnyUrl; приводим к строке перед JSON-RPC
         uri_str = str(uri)
+
+        # AnyUrl меняет запись адреса: кодирует кириллицу и пробелы, дописывает "/" после хоста.
+        # 1С ищет ресурс точным сравнением, поэтому возвращаем адрес к исходному виду
+        if uri_str not in self._resource_uris:
+            await self.list_resources()
+        uri_str = self._resource_uris.get(uri_str, uri_str)
+
         result = await self.call_rpc("resources/read", {"uri": uri_str})
 
         # Преобразуем результат в Iterable[ReadResourceContents] для декоратора read_resource

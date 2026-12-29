@@ -493,7 +493,9 @@ class MCPHttpServer:
 					status_code=400,
 					content={"error": "invalid_client_metadata", "error_description": "Request body must be a JSON object"}
 				)
-			redirect_uris = body.get("redirect_uris") or []
+			redirect_uris = body.get("redirect_uris")
+			if redirect_uris is None:
+				redirect_uris = []
 			if not isinstance(redirect_uris, list) or not all(isinstance(uri, str) for uri in redirect_uris):
 				return JSONResponse(
 					status_code=400,

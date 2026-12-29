@@ -19,8 +19,7 @@
         "MCP_ONEC_USERNAME": "<пользователь 1С>",
         "MCP_ONEC_PASSWORD": "<пароль пользователя 1С>",
         "MCP_ONEC_SERVICE_ROOT": "mcp",
-        "MCP_SERVER_NAME": "1C-Metadata",
-        "MCP_SERVER_VERSION": "1.0.0"
+        "MCP_SERVER_NAME": "1C-Metadata"
       }
     }
   }

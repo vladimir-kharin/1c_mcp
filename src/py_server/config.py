@@ -5,6 +5,8 @@ from typing import Optional, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
+from . import __version__
+
 
 class Config(BaseSettings):
 	"""Настройки MCP-прокси сервера."""
@@ -37,7 +39,7 @@ class Config(BaseSettings):
 	
 	# Настройки MCP
 	server_name: str = Field(default="1C Configuration Data Tools", description="Имя MCP-сервера")
-	server_version: str = Field(default="1.6.1", description="Версия MCP-сервера")
+	server_version: str = Field(default=__version__, description="Версия MCP-сервера")
 	
 	# Настройки логирования
 	log_level: str = Field(default="INFO", description="Уровень логирования")

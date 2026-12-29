@@ -8,7 +8,6 @@ from typing import Any, Dict, List, Optional, AsyncIterator, Tuple
 
 from mcp.server import Server
 from mcp.server.models import InitializationOptions
-from mcp.server.lowlevel import NotificationOptions
 from mcp import types
 
 from .onec_client import OneCClient, create_onec_client, mask_unlock_code
@@ -40,6 +39,7 @@ class MCPProxy:
 		# Создаем MCP сервер
 		self.server = Server(
 			name=config.server_name,
+			version=config.server_version,
 			lifespan=self._lifespan
 		)
 		
@@ -199,33 +199,7 @@ class MCPProxy:
 					messages=[]
 				)
 	
-	def get_capabilities(self) -> Dict[str, Any]:
-		"""Получить capabilities сервера."""
-		return {
-			"tools": {
-				"listChanged": True
-			},
-			"resources": {
-				"subscribe": True,
-				"listChanged": True
-			},
-			"prompts": {
-				"listChanged": True
-			},
-			"logging": {}
-		}
-	
 	def get_initialization_options(self) -> InitializationOptions:
 		"""Получить опции инициализации."""
-		return InitializationOptions(
-			server_name=self.config.server_name,
-			server_version=self.config.server_version,
-			capabilities=self.server.get_capabilities(
-				notification_options=NotificationOptions(
-					tools_changed=True,
-					resources_changed=True,
-					prompts_changed=True
-				),
-				experimental_capabilities={}
-			)
-		) 
+		# Те же параметры, что StreamableHTTPSessionManager берёт сам
+		return self.server.create_initialization_options()

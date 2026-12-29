@@ -142,7 +142,7 @@ class Config(BaseSettings):
 	
 	# MCP
 	server_name: str = "1C Configuration Data Tools"
-	server_version: str = "1.6.0"
+	server_version: str = __version__  # из src/py_server/__init__.py
 	
 	# Логирование
 	log_level: str = "INFO"
@@ -248,7 +248,7 @@ class MCPProxy:
 	def __init__(self, config: Config):
 		self.config = config
 		self.session_clients: List[OneCClient] = []
-		self.server = Server(name=config.server_name, lifespan=self._lifespan)
+		self.server = Server(name=config.server_name, version=config.server_version, lifespan=self._lifespan)
 		self._register_handlers()
 ```
 
@@ -287,11 +287,8 @@ class MCPProxy:
      2. Делегируют вызов в `onec_client.{метод}()`
      3. Обрабатывают ошибки и возвращают MCP-типы
 
-3. `get_capabilities() -> Dict`
-   - Декларация capabilities сервера: tools, resources, prompts с listChanged
-
-4. `get_initialization_options() -> InitializationOptions`
-   - Опции для инициализации MCP соединения
+3. `get_initialization_options() -> InitializationOptions`
+   - Опции для инициализации MCP соединения, одинаковые для всех транспортов; `listChanged: false`, так как уведомлений об изменении списков прокси не отправляет
 
 **Зависимости:**
 - `mcp.server.Server` - core MCP сервер

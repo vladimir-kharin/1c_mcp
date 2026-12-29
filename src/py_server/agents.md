@@ -843,7 +843,7 @@ Tuple[str, str]  # (username, password) в current_onec_credentials
 
 1. **OneCClient:**
    - HTTP ошибки (connection refused, timeout) → `httpx.HTTPError`
-   - JSON-RPC ошибки → `Exception` с описанием
+   - JSON-RPC ошибки → `OneCRpcError` с кодом и текстом 1С
    - Логирование всех ошибок
 
 2. **MCPProxy handlers:**
@@ -851,6 +851,8 @@ Tuple[str, str]  # (username, password) в current_onec_credentials
    - Возврат MCP-совместимых ошибок:
      - `types.CallToolResult(content=[TextContent(text="Ошибка...")], isError=True)`
      - `types.ReadResourceResult(contents=[TextResourceContents(text="Ошибка...")])`
+     - списки (`tools/list`, `resources/list`, `prompts/list`) и `prompts/get` → ошибка JSON-RPC: `McpError` с кодом и текстом 1С, если ошибку вернула 1С, иначе `RuntimeError` (SDK отдаёт его с кодом `0`); значение `uc` в тексте закрывается
+     - список инструментов, который SDK запрашивает сам перед `tools/call`, при ошибке пуст: вызов уходит в 1С без проверки аргументов
 
 3. **HTTP Server:**
    - OAuth2 ошибки → HTTP 400/401/503 с JSON: `{"error": "...", "error_description": "..."}`

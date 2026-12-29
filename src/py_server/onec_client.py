@@ -25,6 +25,15 @@ logger = logging.getLogger(__name__)
 _UC_QUERY_RE = re.compile(r"([?&]uc=)[^&#'\"\s]+", re.IGNORECASE)
 
 
+class OneCRpcError(Exception):
+    """1С ответила ошибкой JSON-RPC."""
+
+    def __init__(self, code: Any, message: Any):
+        super().__init__(f"JSON-RPC ошибка {code}: {message}")
+        self.code = code
+        self.message = message
+
+
 def mask_unlock_code(text: str) -> str:
     """Заменить в тексте значение параметра uc (код разрешения) на ***.
 
@@ -81,7 +90,7 @@ class OneCClient:
             # Проверяем на ошибки JSON-RPC
             if "error" in rpc_response:
                 error = rpc_response["error"]
-                raise Exception(f"JSON-RPC ошибка {error.get('code', 'unknown')}: {error.get('message', 'Unknown error')}")
+                raise OneCRpcError(error.get("code", "unknown"), error.get("message", "Unknown error"))
 
             return rpc_response.get("result", {})
 

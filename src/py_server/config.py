@@ -63,6 +63,8 @@ class Config(BaseSettings):
 	class Config:
 		env_file = ".env"
 		env_prefix = "MCP_"
+		# Посторонние ключи .env (например, NO_PROXY для httpx) — не ошибка конфигурации
+		extra = "ignore"
 
 
 def get_config() -> Config:

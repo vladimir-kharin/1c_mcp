@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING
 import httpx
 from mcp import types
 from mcp.server.lowlevel.helper_types import ReadResourceContents
+from pydantic import ValidationError
 import base64
 
 from .transport import Transport, HttpTransport, FileTransport, FtpFileTransport, ReverseHttpTransport
@@ -32,6 +33,37 @@ def mask_unlock_code(text: str) -> str:
     httpx.HTTPStatusError содержит полный URL запроса к 1С.
     """
     return _UC_QUERY_RE.sub(r"\1***", text)
+
+
+# Типы содержимого, которые передаются клиенту без преобразования
+_PASS_THROUGH_CONTENT = {
+    "audio": types.AudioContent,
+    "resource_link": types.ResourceLink,
+    "resource": types.EmbeddedResource,
+}
+
+
+def _to_mcp_tool(tool_data: Dict[str, Any]) -> types.Tool:
+    """Преобразовать описание инструмента из ответа 1С в тип MCP."""
+    fields = {
+        "name": tool_data["name"],
+        "description": tool_data.get("description", ""),
+        "inputSchema": tool_data.get("inputSchema", {})
+    }
+
+    # Необязательные поля. Неверное отбрасываем: из-за него не должен пропасть весь список
+    for field in ("title", "annotations", "outputSchema"):
+        value = tool_data.get(field)
+        if value is None:
+            continue
+        try:
+            types.Tool.model_validate({**fields, field: value})
+        except ValidationError as e:
+            logger.warning(f"Инструмент {fields['name']}: поле {field} отброшено, неверное значение: {e}")
+        else:
+            fields[field] = value
+
+    return types.Tool.model_validate(fields)
 
 
 class OneCClient:
@@ -103,12 +135,7 @@ class OneCClient:
 
         tools = []
         for tool_data in tools_data:
-            tool = types.Tool(
-                name=tool_data["name"],
-                description=tool_data.get("description", ""),
-                inputSchema=tool_data.get("inputSchema", {})
-            )
-            tools.append(tool)
+            tools.append(_to_mcp_tool(tool_data))
 
         return tools
 
@@ -147,6 +174,14 @@ class OneCClient:
                     ))
 
                 else:
+                    model = _PASS_THROUGH_CONTENT.get(content_type)
+                    if model:
+                        try:
+                            content.append(model.model_validate(item))
+                            continue
+                        except ValidationError as e:
+                            logger.warning(f"Неверное содержимое типа {content_type}: {e}")
+
                     # Неизвестный тип - логируем предупреждение и обрабатываем как текст
                     logger.warning(f"Неизвестный тип контента: {content_type}, обрабатываем как текст")
                     content.append(types.TextContent(
@@ -154,8 +189,15 @@ class OneCClient:
                         text=str(item.get("text", item))
                     ))
 
+        structured = result.get("structuredContent")
+        if structured is not None and not isinstance(structured, dict):
+            # Инструмент уже выполнен, поэтому результат из-за этого поля не теряем
+            logger.warning(f"Инструмент {name}: structuredContent отброшен, это не объект JSON")
+            structured = None
+
         return types.CallToolResult(
             content=content,
+            structuredContent=structured,
             isError=result.get("isError", False)
         )
 

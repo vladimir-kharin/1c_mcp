@@ -247,7 +247,10 @@ async def main():
 				logger.error("Для auth_mode=none обязательны MCP_ONEC_USERNAME и MCP_ONEC_PASSWORD.")
 				sys.exit(1)
 		elif config.onec_username or config.onec_password:
-			logger.warning("MCP_ONEC_USERNAME/MCP_ONEC_PASSWORD заданы, но будут игнорироваться при auth_mode=oauth2.")
+			logger.warning(
+				"MCP_ONEC_USERNAME/MCP_ONEC_PASSWORD при auth_mode=oauth2 не используются для сессий: "
+				"под ними только /health проверяет 1С, пока нет открытых сессий."
+			)
 	
 	# Отладочная информация через logger (подчиняется уровню логирования)
 	logger.debug(f"Режим работы: {args.mode}")

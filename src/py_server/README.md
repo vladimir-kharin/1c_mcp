@@ -267,6 +267,8 @@ NO_PROXY=localhost,127.0.0.1,имя-сервера-1с
 | `MCP_OAUTH2_REFRESH_TTL` | TTL refresh token (сек) | `1209600` | ❌ |
 | `MCP_OAUTH2_ALLOWED_REDIRECT_URIS` | Разрешённые redirect_uri через запятую (`*` на конце — префикс; для localhost порт игнорируется) | (не задано — любые) | ❌ |
 
+В `MCP_OAUTH2_ALLOWED_REDIRECT_URIS` ставьте `/` перед `*`: `https://app.company.ru/*`. Хост http(s)-адреса сверяется целиком, поэтому `https://app.company.ru*` и `http://localhost:*` не пропустят чужой хост (`app.company.ru.evil.example`), а `https://app*` не подойдёт к `app.company.ru`; о шаблоне без `/` прокси предупредит в логе при старте. Для своих схем (`cursor://…*`) сравнивается только начало адреса. Если список не задан, принимается любой адрес, об этом тоже есть предупреждение.
+
 ### CLI аргументы
 
 Переопределяют переменные окружения:

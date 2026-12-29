@@ -109,6 +109,7 @@ class MCPHttpServer:
 				refresh_ttl=config.oauth2_refresh_ttl
 			)
 			logger.info("OAuth2 авторизация включена")
+			self._warn_allowed_redirect_uris()
 		
 		self.app = FastAPI(
 			title="1C MCP Proxy",
@@ -386,11 +387,37 @@ class MCPHttpServer:
 		if self.config.auth_mode == "oauth2":
 			self._register_oauth2_routes()
 	
+	def _warn_allowed_redirect_uris(self):
+		"""Предупредить при старте о настройке MCP_OAUTH2_ALLOWED_REDIRECT_URIS, которая слабее или строже ожидаемого."""
+		allowed = self.config.oauth2_allowed_redirect_uris
+		if not allowed:
+			logger.warning(
+				"MCP_OAUTH2_ALLOWED_REDIRECT_URIS не задан: принимается любой redirect_uri, "
+				"код авторизации можно увести на чужой адрес. Задайте список при публикации прокси наружу."
+			)
+			return
+
+		for pattern in (p.strip() for p in allowed.split(",")):
+			if not pattern.endswith("*"):
+				continue
+			prefix = pattern[:-1]
+			host = prefix.partition("://")[2]
+			if "http://".startswith(prefix.lower()) or "https://".startswith(prefix.lower()):
+				logger.warning(f"MCP_OAUTH2_ALLOWED_REDIRECT_URIS: шаблон '{pattern}' не содержит хоста и разрешает любой хост.")
+			elif (prefix.lower().startswith(("http://", "https://"))
+					and not any(c in host for c in "/?#")
+					and not host.endswith(":")):
+				logger.warning(
+					f"MCP_OAUTH2_ALLOWED_REDIRECT_URIS: в шаблоне '{pattern}' перед '*' нет '/'. "
+					f"Хост сверяется целиком: '{host}', другие хосты с таким началом не подходят."
+				)
+
 	def _is_redirect_uri_allowed(self, redirect_uri: str) -> bool:
 		"""Проверить redirect_uri по списку из MCP_OAUTH2_ALLOWED_REDIRECT_URIS.
 
 		Список не задан (по умолчанию) — принимается любой адрес.
-		Элемент списка с '*' на конце — совпадение по префиксу.
+		Элемент списка с '*' на конце — совпадение по префиксу; хост http(s)-адреса
+		сверяется целиком, даже если в шаблоне после него нет '/'.
 		Для loopback-адресов (localhost, 127.0.0.1, ::1) порт игнорируется —
 		локальные клиенты слушают случайный порт (RFC 8252).
 		"""
@@ -409,7 +436,17 @@ class MCPHttpServer:
 			if not pattern:
 				continue
 			if pattern.endswith("*"):
-				if redirect_uri.startswith(pattern[:-1]):
+				if not redirect_uri.startswith(pattern[:-1]):
+					continue
+				# Одного префикса мало: под 'https://host*' подходят 'https://host.evil' и
+				# 'https://host@evil', под 'http://localhost:*' — 'http://localhost:x@evil'
+				try:
+					pattern_host = urlparse(pattern[:-1]).hostname
+				except ValueError:
+					continue
+				if (requested.scheme not in ("http", "https")
+						or not pattern_host
+						or requested.hostname == pattern_host):
 					return True
 			elif redirect_uri == pattern:
 				return True

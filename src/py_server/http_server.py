@@ -95,7 +95,7 @@ class MCPHttpServer:
 		self.mcp_proxy = MCPProxy(config)
 		
 		# Создаем session manager для Streamable HTTP после создания MCP прокси
-		self.streamable_session_manager = StreamableHTTPSessionManager(self.mcp_proxy.server)
+		self.streamable_session_manager = StreamableHTTPSessionManager(self.mcp_proxy.streamable_server)
 		
 		# Инициализация OAuth2 (если включено)
 		self.oauth2_store: Optional[OAuth2Store] = None

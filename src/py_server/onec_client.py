@@ -106,7 +106,8 @@ class OneCClient:
             tool = types.Tool(
                 name=tool_data["name"],
                 description=tool_data.get("description", ""),
-                inputSchema=tool_data.get("inputSchema", {})
+                # SDK 2.x отклоняет весь список, если в схеме нет type
+                input_schema={"type": "object", **(tool_data.get("inputSchema") or {})}
             )
             tools.append(tool)
 
@@ -143,7 +144,7 @@ class OneCClient:
                     content.append(types.ImageContent(
                         type="image",
                         data=item.get("data", ""),
-                        mimeType=item.get("mimeType", "image/png")
+                        mime_type=item.get("mimeType", "image/png")
                     ))
 
                 else:
@@ -156,7 +157,7 @@ class OneCClient:
 
         return types.CallToolResult(
             content=content,
-            isError=result.get("isError", False)
+            is_error=result.get("isError", False)
         )
 
     async def list_resources(self) -> List[types.Resource]:
@@ -174,7 +175,7 @@ class OneCClient:
                 uri=resource_data["uri"],
                 name=resource_data.get("name", ""),
                 description=resource_data.get("description", ""),
-                mimeType=resource_data.get("mimeType")
+                mime_type=resource_data.get("mimeType")
             )
             resources.append(resource)
 
@@ -189,11 +190,9 @@ class OneCClient:
         Returns:
             Список частей содержимого ресурса (текст/бинарные данные)
         """
-        # MCP декоратор может передать сюда AnyUrl; приводим к строке перед JSON-RPC
-        uri_str = str(uri)
-        result = await self.call_rpc("resources/read", {"uri": uri_str})
+        result = await self.call_rpc("resources/read", {"uri": uri})
 
-        # Преобразуем результат в Iterable[ReadResourceContents] для декоратора read_resource
+        # Разбираем части содержимого; ReadResourceResult из них собирает MCPProxy
         contents: List[ReadResourceContents] = []
         if "contents" in result:
             for item in result["contents"]:

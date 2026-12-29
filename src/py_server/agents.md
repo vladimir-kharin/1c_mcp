@@ -389,11 +389,11 @@ class MCPHttpServer:
      - `GET /.well-known/oauth-authorization-server` → AS Metadata (RFC 8414)
    
    - **Dynamic Client Registration (RFC 7591):**
-     - `POST /register` → фиксированный `client_id = "mcp-public-client"`
+     - `POST /register` → фиксированный `client_id = "mcp-public-client"`, `application_type` из запроса (`web` или `native`, иначе `web`)
    
    - **Authorization Code Flow:**
      - `GET /authorize` → HTML форма логин/пароль
-     - `POST /authorize` → валидация через 1С health, генерация code, редирект
+     - `POST /authorize` → валидация через 1С health, генерация code, редирект с `code`, `state` и `iss` (RFC 9207, равен `issuer` из AS Metadata)
    
    - **Token endpoint:**
      - `POST /token` с `grant_type`:

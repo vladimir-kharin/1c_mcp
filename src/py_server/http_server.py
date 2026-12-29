@@ -469,7 +469,8 @@ class MCPHttpServer:
 				"response_types_supported": ["code"],
 				"code_challenge_methods_supported": ["S256"],
 				"token_endpoint_auth_methods_supported": ["none"],  # Публичный клиент, без client_secret
-				"revocation_endpoint_auth_methods_supported": ["none"]
+				"revocation_endpoint_auth_methods_supported": ["none"],
+				"authorization_response_iss_parameter_supported": True  # RFC 9207
 			}
 		
 		@self.app.post("/register")
@@ -490,6 +491,11 @@ class MCPHttpServer:
 			# элемента ответа, поэтому добавлять сюда свои адреса нельзя
 			redirect_uris = [uri for uri in body.get("redirect_uris", []) if uri]
 
+			# Других значений в OpenID Connect Registration нет, по умолчанию — web
+			application_type = body.get("application_type")
+			if application_type not in ("web", "native"):
+				application_type = "web"
+
 			# Возвращаем фиксированные данные публичного клиента
 			client_data = {
 				"client_id": "mcp-public-client",
@@ -499,7 +505,7 @@ class MCPHttpServer:
 				"response_types": ["code"],
 				"redirect_uris": redirect_uris,
 				"token_endpoint_auth_method": "none",  # Публичный клиент
-				"application_type": "web"
+				"application_type": application_type
 			}
 
 			logger.info(f"Client registration: вернули client_id='mcp-public-client', redirect_uris={redirect_uris}")
@@ -691,6 +697,9 @@ class MCPHttpServer:
 			params = {"code": code}
 			if state:
 				params["state"] = state
+			# Адрес сервера авторизации (RFC 9207). Клиент сверяет его с issuer посимвольно,
+			# поэтому берём значение из самих метаданных
+			params["iss"] = (await well_known_as_metadata(request))["issuer"]
 			
 			# У redirect_uri могут быть свои параметры запроса (RFC 6749, п. 3.1.2)
 			separator = "&" if "?" in redirect_uri else "?"

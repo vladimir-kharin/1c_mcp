@@ -488,7 +488,18 @@ class MCPHttpServer:
 			# Возвращаем клиенту ровно те redirect_uris, которые он прислал:
 			# клиенты (open-webui и др.) строят ссылку на /authorize из первого
 			# элемента ответа, поэтому добавлять сюда свои адреса нельзя
-			redirect_uris = [uri for uri in body.get("redirect_uris", []) if uri]
+			if not isinstance(body, dict):
+				return JSONResponse(
+					status_code=400,
+					content={"error": "invalid_client_metadata", "error_description": "Request body must be a JSON object"}
+				)
+			redirect_uris = body.get("redirect_uris") or []
+			if not isinstance(redirect_uris, list) or not all(isinstance(uri, str) for uri in redirect_uris):
+				return JSONResponse(
+					status_code=400,
+					content={"error": "invalid_redirect_uri", "error_description": "redirect_uris must be an array of strings"}
+				)
+			redirect_uris = [uri for uri in redirect_uris if uri]
 
 			# Возвращаем фиксированные данные публичного клиента
 			client_data = {
@@ -722,13 +733,19 @@ class MCPHttpServer:
 		@self.app.post("/token")
 		async def token_endpoint(
 			request: Request,
-			grant_type: str = Form(...),
+			grant_type: str = Form(None),
 			code: str = Form(None),
 			redirect_uri: str = Form(None),
 			code_verifier: str = Form(None),
 			refresh_token: str = Form(None),
 		):
 			"""Token endpoint для обмена code на токены и обновления по refresh token."""
+
+			if not grant_type:
+				return JSONResponse(
+					status_code=400,
+					content={"error": "invalid_request", "error_description": "Missing grant_type"}
+				)
 
 			# Password grant удалён: он выдавал неотзываемый токен simple_base64(login:password),
 			# который оседал в конфигах клиентов открытым текстом и обходил логаут.

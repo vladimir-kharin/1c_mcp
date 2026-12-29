@@ -20,6 +20,7 @@ from starlette.types import Scope, Receive, Send
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .mcp_server import MCPProxy, current_onec_credentials
+from .onec_client import mask_unlock_code
 from .config import Config
 from .auth import OAuth2Service, OAuth2Store
 
@@ -369,7 +370,7 @@ class MCPHttpServer:
 
 				return {"status": "healthy", "onec_connection": "ok", "auth": {"mode": self.config.auth_mode}}
 			except Exception as e:
-				error_detail = f"{type(e).__name__}: {str(e) or repr(e)}"
+				error_detail = mask_unlock_code(f"{type(e).__name__}: {str(e) or repr(e)}")
 				logger.error(f"Ошибка проверки здоровья: {error_detail}")
 				return JSONResponse(
 					status_code=503,

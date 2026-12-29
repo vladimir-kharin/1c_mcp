@@ -16,11 +16,12 @@ import httpx
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.models import InitializationOptions
+from starlette.datastructures import Headers
 from starlette.types import Scope, Receive, Send
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .mcp_server import MCPProxy, current_onec_credentials
-from .onec_client import mask_unlock_code
+from .mcp_server import MCPProxy, current_onec_credentials, onec_health_checked
+from .onec_client import create_onec_client, mask_unlock_code
 from .config import Config
 from .auth import OAuth2Service, OAuth2Store
 
@@ -236,6 +237,66 @@ class MCPHttpServer:
 
 		return asgi
 	
+	async def _check_onec_before_session(self, scope: Scope, receive: Receive) -> Optional[JSONResponse]:
+		"""Проверить 1С перед открытием сессии Streamable HTTP.
+
+		Менеджер сессий отправляет заголовки ответа раньше, чем запускается _lifespan,
+		поэтому отказ 1С внутри сессии клиент не видит и ждёт до своего таймаута.
+
+		Returns:
+			Ответ с ошибкой либо None, если 1С доступна
+		"""
+		if self.config.auth_mode == "oauth2":
+			username, password = current_onec_credentials.get()
+		else:
+			username, password = self.config.onec_username, self.config.onec_password
+
+		try:
+			onec_client = create_onec_client(self.config, username, password)
+			try:
+				await onec_client.check_health()
+			finally:
+				await onec_client.close()
+			return None
+		except Exception as e:
+			error_detail = mask_unlock_code(f"{type(e).__name__}: {str(e) or repr(e)}")
+			logger.error(f"Сессия не открыта, 1С недоступна: {error_detail}")
+
+			if (self.config.auth_mode == "oauth2"
+					and isinstance(e, httpx.HTTPStatusError)
+					and e.response.status_code == 401):
+				# Пароль в 1С сменили. Отзываем и refresh token: иначе клиент молча
+				# обновит access token со старым паролем и до формы входа не дойдёт
+				self.oauth2_service.revoke_token(Headers(scope=scope)["authorization"][7:])
+				return JSONResponse(
+					status_code=401,
+					content={"error": "invalid_token"},
+					headers={"WWW-Authenticate": 'Bearer error="invalid_token"'}
+				)
+
+			return JSONResponse(
+				status_code=503,
+				content={
+					"jsonrpc": "2.0",
+					"id": await self._read_request_id(scope, receive),
+					"error": {"code": -32603, "message": f"1С недоступна: {error_detail}"}
+				}
+			)
+
+	@staticmethod
+	async def _read_request_id(scope: Scope, receive: Receive):
+		"""Взять id из тела запроса, который не будет передан менеджеру сессий."""
+		try:
+			body = b""
+			async for chunk in Request(scope, receive).stream():
+				body += chunk
+				if len(body) > 65536:
+					return None
+			request_id = json.loads(body)["id"]
+		except Exception:
+			return None
+		return request_id if type(request_id) in (str, int) else None
+
 	def _create_streamable_http_asgi(self):
 		"""Создание ASGI обработчика для Streamable HTTP."""
 		
@@ -244,6 +305,14 @@ class MCPHttpServer:
 			logger.debug("Новое Streamable HTTP подключение")
 			
 			try:
+				# POST без mcp-session-id открывает новую сессию
+				if scope.get("method") == "POST" and "mcp-session-id" not in Headers(scope=scope):
+					error_response = await self._check_onec_before_session(scope, receive)
+					if error_response:
+						await error_response(scope, receive, send)
+						return
+					onec_health_checked.set(True)
+
 				# Используем правильный API handle_request для ASGI
 				await self.streamable_session_manager.handle_request(scope, receive, send)
 			except Exception as e:

@@ -269,7 +269,7 @@ class MCPProxy:
          username, password = config.onec_username, config.onec_password
      ```
    - Создание `OneCClient` с выбранными кредами
-   - Проверка подключения через `check_health()`
+   - Проверка подключения через `check_health()` (пропускается, если HTTP-сервер уже проверил 1С: context var `onec_health_checked`)
    - Yield контекста для обработчиков
    - Cleanup: закрытие OneCClient
 
@@ -370,6 +370,9 @@ class MCPHttpServer:
 
 3. `_create_streamable_http_asgi()`
    - ASGI handler для Streamable HTTP (новый транспорт MCP)
+   - Перед открытием сессии (POST без `mcp-session-id`) проверяет 1С: внутри сессии отказ уже не дойдёт до клиента, он ждал бы до своего таймаута
+     - 1С недоступна → 503 с JSON-RPC error
+     - OAuth2 и 401 от 1С → 401 с `WWW-Authenticate`, токены отзываются, клиент проходит вход заново
    - Делегирует в `streamable_session_manager.handle_request()`
 
 4. `_mount_transports()`

@@ -246,7 +246,7 @@ current_onec_credentials: contextvars.ContextVar[Optional[Tuple[str, str]]] = co
 class MCPProxy:
 	def __init__(self, config: Config):
 		self.config = config
-		self.onec_client: Optional[OneCClient] = None
+		self.session_clients: List[OneCClient] = []
 		self.server = Server(name=config.server_name, lifespan=self._lifespan)
 		self._register_handlers()
 ```

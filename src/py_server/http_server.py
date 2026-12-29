@@ -347,9 +347,9 @@ class MCPHttpServer:
 
 			try:
 				# Проверяем подключение к 1С
-				# Используем существующий клиент сессии, если есть, иначе создаём временный
-				if hasattr(self.mcp_proxy, 'onec_client') and self.mcp_proxy.onec_client:
-					await self.mcp_proxy.onec_client.check_health()
+				# Используем клиент активной сессии, если есть, иначе создаём временный
+				if self.mcp_proxy.session_clients:
+					await self.mcp_proxy.session_clients[-1].check_health()
 				elif self.config.onec_username is not None:
 					# Пароль может быть пустым — в 1С он не всегда задан
 					# Нет активной сессии — проверяем 1С напрямую через временный клиент

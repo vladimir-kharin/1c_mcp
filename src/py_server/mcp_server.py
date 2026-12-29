@@ -34,7 +34,8 @@ class MCPProxy:
 			config: Конфигурация сервера
 		"""
 		self.config = config
-		self.onec_client: Optional[OneCClient] = None
+		# Клиенты активных сессий: MCPProxy один на процесс, а сессий может быть несколько
+		self.session_clients: List[OneCClient] = []
 		
 		# Создаем MCP сервер
 		self.server = Server(
@@ -67,23 +68,24 @@ class MCPProxy:
 			logger.debug(f"Режим auth_mode=none, использую дефолтные креденшилы: {username}")
 		
 		# Инициализация при запуске (транспорт выбирается фабрикой по config.transport)
-		self.onec_client = create_onec_client(self.config, username, password)
+		onec_client = create_onec_client(self.config, username, password)
+		self.session_clients.append(onec_client)
 		
 		logger.debug(f"Подключение к 1С: {self.config.onec_url}")
 		logger.debug(f"HTTP-сервис: {self.config.onec_service_root}")
 		
 		try:
 			# Проверяем подключение к 1С
-			await self.onec_client.check_health()
+			await onec_client.check_health()
 			logger.debug("Успешное подключение к 1С (проверка health)")
 			
 			logger.debug("MCP сервер готов к работе")
-			yield {"onec_client": self.onec_client}
+			yield {"onec_client": onec_client}
 		finally:
 			# Очистка при завершении
-			if self.onec_client:
-				await self.onec_client.close()
-				logger.debug("Соединение с 1С закрыто")
+			self.session_clients.remove(onec_client)
+			await onec_client.close()
+			logger.debug("Соединение с 1С закрыто")
 	
 	def _register_handlers(self):
 		"""Регистрация обработчиков MCP."""

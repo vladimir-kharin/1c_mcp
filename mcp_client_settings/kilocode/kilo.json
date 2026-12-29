@@ -1,0 +1,17 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "1c-server-direct": {
+      "type": "remote",
+      "url": "http://localhost/имя_вашей_публикации/hs/mcp/",
+      "enabled": true,
+      "timeout": 60000
+    },
+    "1c-server-http": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8000/mcp/",
+      "enabled": true,
+      "timeout": 60000
+    }
+  }
+}

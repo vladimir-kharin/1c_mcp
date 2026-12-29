@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -201,6 +202,18 @@ class FileTransport:
         if is_notification:
             return ""
 
+        try:
+            return await self._wait_response(req_path, resp_path)
+        except asyncio.CancelledError:
+            # Клиент отменил вызов: если агент ещё не забрал запрос, выполнять его уже не нужно
+            try:
+                req_path.unlink()
+            except OSError:
+                pass
+            raise
+
+    async def _wait_response(self, req_path: Path, resp_path: Path) -> str:
+        """Дождаться файла ответа, прочитать и удалить его."""
         deadline = time.monotonic() + self.timeout
         while True:
             if resp_path.exists():
@@ -382,8 +395,11 @@ class FtpFileTransport:
         except Exception:
             pass
 
-    def _sync_send(self, request_body: str, is_notification: bool) -> str:
-        """Полный цикл send одним блокирующим куском (для worker-потока)."""
+    def _sync_send(self, request_body: str, is_notification: bool, cancelled: threading.Event) -> str:
+        """Полный цикл send одним блокирующим куском (для worker-потока).
+
+        Поток нельзя прервать снаружи, поэтому об отмене вызова он узнаёт из cancelled.
+        """
         name = f"{uuid.uuid4().hex}.json"
         req_path = f"{self.in_dir}/{name}"
         resp_path = f"{self.out_dir}/{name}"
@@ -395,6 +411,9 @@ class FtpFileTransport:
 
             # Атомарная публикация запроса: STOR во временное имя + RNFR/RNTO
             self._upload(ftp, tmp_path, request_body)
+            if cancelled.is_set():
+                self._delete_quiet(ftp, tmp_path)
+                return ""
             ftp.rename(tmp_path, req_path)
 
             if is_notification:
@@ -420,7 +439,10 @@ class FtpFileTransport:
                         f"Проверьте, что 1С-агент запущен и опрашивает {self.url}."
                     )
 
-                time.sleep(self.poll_interval)
+                if cancelled.wait(self.poll_interval):
+                    # Клиент отменил вызов: если агент ещё не забрал запрос, выполнять его уже не нужно
+                    self._delete_quiet(ftp, req_path)
+                    return ""
         finally:
             try:
                 ftp.quit()
@@ -437,7 +459,12 @@ class FtpFileTransport:
         except (json.JSONDecodeError, TypeError):
             is_notification = False
 
-        return await asyncio.to_thread(self._sync_send, request_body, is_notification)
+        cancelled = threading.Event()
+        try:
+            return await asyncio.to_thread(self._sync_send, request_body, is_notification, cancelled)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
 
     async def check_health(self) -> bool:
         """Проверить доступность FTP-СЕРВЕРА и папки обмена (не самой 1С).
@@ -555,11 +582,12 @@ class ReverseHttpTransport:
         self._futures[ticket] = future
         try:
             return await asyncio.wait_for(future, self.timeout)
+        except asyncio.CancelledError:
+            # Клиент отменил вызов: если агент ещё не забрал запрос, выполнять его уже не нужно
+            self._forget(ticket)
+            raise
         except asyncio.TimeoutError:
-            # Убираем следы запроса; поздний POST агента получит 410, а не 404
-            self._pending.pop(ticket, None)
-            self._futures.pop(ticket, None)
-            self._mark_expired(ticket)
+            self._forget(ticket)
             raise TimeoutError(
                 f"Агент 1С не вернул ответ за {self.timeout} с (тикет {ticket}). "
                 f"Проверьте, что агент запущен (форма mcp_УправлениеСервером, адрес "
@@ -593,6 +621,12 @@ class ReverseHttpTransport:
         self._expired.clear()
 
     # --- внутренняя кухня листенера -------------------------------------
+
+    def _forget(self, ticket: str) -> None:
+        """Убрать следы запроса; поздний POST агента получит 410, а не 404."""
+        self._pending.pop(ticket, None)
+        self._futures.pop(ticket, None)
+        self._mark_expired(ticket)
 
     def _mark_expired(self, ticket: str) -> None:
         """Запомнить тикет как истёкший (для ответа 410) и подчистить старые."""

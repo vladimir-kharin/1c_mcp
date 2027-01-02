@@ -10,8 +10,9 @@ from mcp.server import Server
 from mcp.server.models import InitializationOptions
 from mcp.server.lowlevel import NotificationOptions
 from mcp import types
+from mcp.shared.exceptions import McpError
 
-from .onec_client import OneCClient, create_onec_client, mask_unlock_code
+from .onec_client import OneCClient, OneCRpcError, create_onec_client, mask_unlock_code
 from .config import Config
 
 
@@ -22,6 +23,17 @@ current_onec_credentials: contextvars.ContextVar[Optional[Tuple[str, str]]] = co
 	'current_onec_credentials',
 	default=None
 )
+
+
+def _client_error(action: str, e: Exception) -> Exception:
+	"""Записать ошибку в лог и подготовить исключение, которое SDK вернёт клиенту ошибкой JSON-RPC."""
+	# str() у таймаутов httpx пустой — подставляем имя класса и подсказку
+	detail = mask_unlock_code(str(e)).strip() or "нет текста ошибки (обычно это таймаут ожидания ответа 1С)"
+	logger.error(f"Ошибка при {action}: {type(e).__name__}: {detail}")
+	if isinstance(e, OneCRpcError) and isinstance(e.code, int):
+		# Ошибку самой 1С передаём с её кодом и текстом
+		return McpError(types.ErrorData(code=e.code, message=mask_unlock_code(str(e.message))))
+	return RuntimeError(f"Ошибка при {action}: {type(e).__name__}: {detail}")
 
 
 class MCPProxy:
@@ -91,7 +103,7 @@ class MCPProxy:
 		"""Регистрация обработчиков MCP."""
 		
 		@self.server.list_tools()
-		async def handle_list_tools() -> List[types.Tool]:
+		async def handle_list_tools(req: types.ListToolsRequest) -> List[types.Tool]:
 			"""Получить список доступных инструментов."""
 			ctx = self.server.request_context
 			onec_client: OneCClient = ctx.lifespan_context["onec_client"]
@@ -101,8 +113,12 @@ class MCPProxy:
 				logger.debug(f"Получено инструментов: {len(tools)}")
 				return tools
 			except Exception as e:
-				logger.error(f"Ошибка при получении списка инструментов: {e}")
-				return []
+				error = _client_error("получении списка инструментов", e)
+				if req is None:
+					# SDK сам запрашивает список перед tools/call, чтобы проверить аргументы.
+					# Сбой списка не должен отменять вызов: он уйдёт в 1С без проверки
+					return []
+				raise error from None
 		
 		@self.server.call_tool()
 		async def handle_call_tool(name: str, arguments: Dict[str, Any]) -> types.CallToolResult:
@@ -141,8 +157,7 @@ class MCPProxy:
 				logger.debug(f"Получено ресурсов: {len(resources)}")
 				return resources
 			except Exception as e:
-				logger.error(f"Ошибка при получении списка ресурсов: {e}")
-				return []
+				raise _client_error("получении списка ресурсов", e) from None
 		
 		@self.server.read_resource()
 		async def handle_read_resource(uri: str) -> types.ReadResourceResult:
@@ -178,8 +193,7 @@ class MCPProxy:
 				logger.debug(f"Получено промптов: {len(prompts)}")
 				return prompts
 			except Exception as e:
-				logger.error(f"Ошибка при получении списка промптов: {e}")
-				return []
+				raise _client_error("получении списка промптов", e) from None
 		
 		@self.server.get_prompt()
 		async def handle_get_prompt(name: str, arguments: Optional[Dict[str, str]] = None) -> types.GetPromptResult:
@@ -192,12 +206,7 @@ class MCPProxy:
 				result = await onec_client.get_prompt(name, arguments)
 				return result
 			except Exception as e:
-				detail = mask_unlock_code(str(e))
-				logger.error(f"Ошибка при получении промпта {name}: {detail}")
-				return types.GetPromptResult(
-					description=f"Ошибка получения промпта: {detail}",
-					messages=[]
-				)
+				raise _client_error(f"получении промпта {name}", e) from None
 	
 	def get_capabilities(self) -> Dict[str, Any]:
 		"""Получить capabilities сервера."""

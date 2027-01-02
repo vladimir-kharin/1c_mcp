@@ -1,6 +1,7 @@
 """HTTP-сервер с поддержкой SSE и Streamable HTTP для MCP."""
 
 import asyncio
+import html
 import json
 import logging
 from typing import Dict, Any, Optional
@@ -611,8 +612,11 @@ class MCPHttpServer:
 
 			# Валидация креденшилов через вызов к 1С health endpoint
 			try:
-				async with httpx.AsyncClient(timeout=10.0) as client:
-					health_url = f"{self.config.onec_url}/hs/{self.config.onec_service_root}/health"
+				# Адрес и таймаут — как у HttpTransport, иначе вход не работает при настройках,
+				# с которыми остальные запросы к 1С проходят. Соединения ждём не дольше 10 с
+				timeout = httpx.Timeout(self.config.http_timeout, connect=min(10.0, self.config.http_timeout))
+				async with httpx.AsyncClient(timeout=timeout) as client:
+					health_url = f"{self.config.onec_url.rstrip('/')}/hs/{self.config.onec_service_root.strip('/')}/health"
 					uc_params = {"uc": self.config.onec_unlock_code} if self.config.onec_unlock_code else None
 					response = await client.get(
 						health_url,
@@ -673,9 +677,11 @@ class MCPHttpServer:
 							status_code=502
 						)
 			except Exception as e:
-				logger.error(f"Ошибка проверки креденшилов 1С: {e}")
+				# str() у таймаутов httpx пустой — показываем имя класса
+				detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+				logger.error(f"Ошибка проверки креденшилов 1С: {detail}")
 				return HTMLResponse(
-					content=f"<html><body><h1>Ошибка</h1><p>Не удалось подключиться к 1С: {e}</p></body></html>",
+					content=f"<html><body><h1>Ошибка</h1><p>Не удалось подключиться к 1С: {html.escape(detail)}</p></body></html>",
 					status_code=503
 				)
 			

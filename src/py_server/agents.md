@@ -659,7 +659,7 @@ class OAuth2Service:
 - `MCP_OAUTH2_CODE_TTL` - TTL authorization code в секундах (по умолчанию: `120`)
 - `MCP_OAUTH2_ACCESS_TTL` - TTL access token в секундах (по умолчанию: `3600`)
 - `MCP_OAUTH2_REFRESH_TTL` - TTL refresh token в секундах (по умолчанию: `1209600`)
-- `MCP_OAUTH2_ALLOWED_REDIRECT_URIS` - разрешённые redirect_uri через запятую (по умолчанию не задано — принимаются любые; `*` на конце элемента — совпадение по префиксу, хост http(s) сверяется целиком, для loopback-адресов порт игнорируется)
+- `MCP_OAUTH2_ALLOWED_REDIRECT_URIS` — точные дополнительные адреса через запятую. HTTP(S) на localhost, 127.0.0.1 и [::1] разрешён всегда с любым корректным портом и путём. Значение `*` отключает проверку списка с предупреждением. Другие шаблоны блокируют запуск OAuth2. GET и POST /authorize проверяют адрес до входа, /token сверяет его полностью.
   - `MCP_ONEC_USERNAME`/`MCP_ONEC_PASSWORD` игнорируются при `MCP_AUTH_MODE=oauth2`
 
 ### Файл `.env`

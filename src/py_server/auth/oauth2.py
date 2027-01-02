@@ -7,7 +7,7 @@ import secrets
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Tuple
+from typing import Callable, Optional, Dict, List, Tuple
 from urllib.parse import urlencode
 
 logger = logging.getLogger(__name__)
@@ -21,6 +21,8 @@ class AuthCodeData:
 	redirect_uri: str
 	code_challenge: str
 	exp: datetime
+	# Адресат из параметра resource (RFC 8707); None — клиент его не передал
+	resource: Optional[List[str]] = None
 
 
 @dataclass
@@ -31,6 +33,8 @@ class AccessTokenData:
 	exp: datetime
 	# Парный refresh token — чтобы отозвать оба разом (RFC 7009)
 	paired_refresh: Optional[str] = None
+	# Адресат токена (RFC 8707); None — сам прокси
+	resource: Optional[List[str]] = None
 
 
 @dataclass
@@ -42,6 +46,8 @@ class RefreshTokenData:
 	rotation_counter: int = 0
 	# Парный access token — чтобы отозвать оба разом (RFC 7009)
 	paired_access: Optional[str] = None
+	# Адресат токена (RFC 8707); None — сам прокси
+	resource: Optional[List[str]] = None
 
 
 class OAuth2Store:
@@ -210,7 +216,7 @@ class OAuth2Service:
 			"code_challenge_methods_supported": ["S256"]
 		}
 	
-	def generate_authorization_code(self, login: str, password: str, redirect_uri: str, code_challenge: str) -> str:
+	def generate_authorization_code(self, login: str, password: str, redirect_uri: str, code_challenge: str, resource: Optional[List[str]] = None) -> str:
 		"""Сгенерировать authorization code.
 		
 		Args:
@@ -218,6 +224,7 @@ class OAuth2Service:
 			password: Пароль пользователя 1С
 			redirect_uri: URI для редиректа
 			code_challenge: PKCE challenge
+			resource: Адресат токена из запроса клиента (RFC 8707)
 			
 		Returns:
 			Authorization code
@@ -230,7 +237,8 @@ class OAuth2Service:
 			password=password,
 			redirect_uri=redirect_uri,
 			code_challenge=code_challenge,
-			exp=exp
+			exp=exp,
+			resource=resource
 		))
 		
 		return code
@@ -290,7 +298,8 @@ class OAuth2Service:
 			login=code_data.login,
 			password=code_data.password,
 			exp=access_exp,
-			paired_refresh=refresh_token
+			paired_refresh=refresh_token,
+			resource=code_data.resource
 		))
 
 		self.store.save_refresh_token(refresh_token, RefreshTokenData(
@@ -298,7 +307,8 @@ class OAuth2Service:
 			password=code_data.password,
 			exp=refresh_exp,
 			rotation_counter=0,
-			paired_access=access_token
+			paired_access=access_token,
+			resource=code_data.resource
 		))
 		
 		logger.debug(f"Выданы токены для пользователя {code_data.login}")
@@ -334,7 +344,8 @@ class OAuth2Service:
 			login=refresh_data.login,
 			password=refresh_data.password,
 			exp=access_exp,
-			paired_refresh=new_refresh_token
+			paired_refresh=new_refresh_token,
+			resource=refresh_data.resource
 		))
 
 		self.store.save_refresh_token(new_refresh_token, RefreshTokenData(
@@ -342,7 +353,8 @@ class OAuth2Service:
 			password=refresh_data.password,
 			exp=refresh_exp,
 			rotation_counter=refresh_data.rotation_counter + 1,
-			paired_access=new_access_token
+			paired_access=new_access_token,
+			resource=refresh_data.resource
 		))
 		
 		logger.debug(f"Обновлены токены для пользователя {refresh_data.login} (rotation #{refresh_data.rotation_counter + 1})")
@@ -362,17 +374,22 @@ class OAuth2Service:
 			logger.debug("Токен отозван вместе с парным")
 		return revoked
 
-	def validate_access_token(self, token: str) -> Optional[Tuple[str, str]]:
+	def validate_access_token(self, token: str, is_own_resource: Callable[[str], bool]) -> Optional[Tuple[str, str]]:
 		"""Валидировать access token и получить креды 1С.
 		
 		Args:
 			token: Access token
+			is_own_resource: Проверка, что адресат токена — этот прокси
 			
 		Returns:
 			Tuple (login, password) или None
 		"""
 		token_data = self.store.get_access_token(token)
 		if not token_data:
+			return None
+		
+		if token_data.resource and not any(is_own_resource(r) for r in token_data.resource):
+			logger.warning(f"Токен выдан для другого ресурса: {token_data.resource}")
 			return None
 		
 		return (token_data.login, token_data.password)

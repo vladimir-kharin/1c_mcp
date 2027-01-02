@@ -259,11 +259,9 @@ class MCPProxy:
      ```python
      if config.auth_mode == "oauth2":
          session_creds = current_onec_credentials.get()
-         if session_creds:
-             username, password = session_creds  # Per-session креды
-         else:
-             # Fallback на дефолтные
-             username, password = config.onec_username, config.onec_password
+         if not session_creds:
+             raise PermissionError("authorization required")
+         username, password = session_creds  # Per-session креды
      else:
          # Режим none - дефолтные креды
          username, password = config.onec_username, config.onec_password
@@ -660,7 +658,7 @@ class OAuth2Service:
 - `MCP_OAUTH2_ACCESS_TTL` - TTL access token в секундах (по умолчанию: `3600`)
 - `MCP_OAUTH2_REFRESH_TTL` - TTL refresh token в секундах (по умолчанию: `1209600`)
 - `MCP_OAUTH2_ALLOWED_REDIRECT_URIS` - разрешённые redirect_uri через запятую (по умолчанию не задано — принимаются любые; `*` на конце элемента — совпадение по префиксу, для loopback-адресов порт игнорируется)
-  - `MCP_ONEC_USERNAME`/`MCP_ONEC_PASSWORD` игнорируются при `MCP_AUTH_MODE=oauth2`
+  - `MCP_ONEC_USERNAME`/`MCP_ONEC_PASSWORD` при `MCP_AUTH_MODE=oauth2` для сессий не используются; под ними `/health` проверяет 1С, пока нет открытых сессий (без `MCP_ONEC_USERNAME` отвечает 200 `not_checked_no_session`)
 
 ### Файл `.env`
 

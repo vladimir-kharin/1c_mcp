@@ -4,4 +4,5 @@ httpx>=0.27.0
 pydantic>=2.5.0
 pydantic-settings>=2.0.0
 python-dotenv>=1.0.0
-mcp>=1.19.0,<2.0.0 
+mcp>=2.3.0,<3.0.0
+jsonschema>=4.20.0 

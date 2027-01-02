@@ -31,6 +31,9 @@ source venv/bin/activate  # Linux/Mac
 pip install -r requirements.txt
 ```
 
+Прокси работает на MCP SDK 2.x (`mcp>=2.3.0,<3.0.0`). При обновлении с версии на SDK 1.x повторите
+`pip install -r requirements.txt`, в Docker пересоберите образ: `docker-compose up -d --build`.
+
 ### Выбор режима работы
 
 #### Stdio режим
@@ -146,6 +149,9 @@ docker-compose down
 - `/health` - проверка состояния
 - `/info` - информация о сервере
 - `/` - список endpoints
+
+**Ревизии MCP на `/mcp/`:** с `initialize` и сессиями (до `2025-11-25`) и `2026-07-28` без сессий, где каждый запрос
+самостоятелен. Если 1С недоступна, `initialize` возвращает ошибку. Тело запроса ограничено 4 МиБ (умолчание SDK).
 
 **Проверка работы:**
 ```bash

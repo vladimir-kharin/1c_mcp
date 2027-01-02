@@ -240,6 +240,7 @@ current_onec_credentials: contextvars.ContextVar[Optional[Tuple[str, str]]] = co
 ```
 - Context var для передачи креденшилов между middleware и MCP-сервером
 - Используется в OAuth2 режиме для per-session авторизации
+- SDK переносит context vars HTTP-запроса в обработчик этого запроса
 
 **Класс `MCPProxy`:**
 
@@ -248,49 +249,51 @@ class MCPProxy:
 	def __init__(self, config: Config):
 		self.config = config
 		self.session_clients: List[OneCClient] = []
-		self.server = Server(name=config.server_name, lifespan=self._lifespan)
-		self._register_handlers()
+		self.tool_schemas: Dict[str, Dict[str, Any]] = {}
+		self.server = self._create_server(lifespan=self._lifespan)  # stdio и SSE
+		self.streamable_server = self._create_server()              # Streamable HTTP
+		self.streamable_server.middleware.append(self._open_http_session)
 ```
 
 **Методы:**
 
 1. `async _lifespan(server: Server) -> AsyncIterator[Dict[str, Any]]`
-   - **Ключевая логика выбора креденшилов:**
-     ```python
-     if config.auth_mode == "oauth2":
-         session_creds = current_onec_credentials.get()
-         if session_creds:
-             username, password = session_creds  # Per-session креды
-         else:
-             # Fallback на дефолтные
-             username, password = config.onec_username, config.onec_password
-     else:
-         # Режим none - дефолтные креды
-         username, password = config.onec_username, config.onec_password
-     ```
-   - Создание `OneCClient` с выбранными кредами
+   - Только stdio и SSE: выполняется на каждое подключение. Под Streamable HTTP SDK 2.x входит в lifespan
+     один раз на процесс, поэтому `streamable_server` работает без него
+   - Создание `OneCClient` через `_create_onec_client()`
    - Проверка подключения через `check_health()`
    - Yield контекста для обработчиков
    - Cleanup: закрытие OneCClient
 
-2. `_register_handlers()`
-   - Регистрация декорированных обработчиков MCP:
-     - `@server.list_tools()` → `handle_list_tools()`
-     - `@server.call_tool()` → `handle_call_tool(name, arguments)`
-     - `@server.list_resources()` → `handle_list_resources()`
-     - `@server.read_resource()` → `handle_read_resource(uri)`
-     - `@server.list_prompts()` → `handle_list_prompts()`
-     - `@server.get_prompt()` → `handle_get_prompt(name, arguments)`
-   
-   - Все обработчики:
-     1. Получают `onec_client` из `server.request_context.lifespan_context`
-     2. Делегируют вызов в `onec_client.{метод}()`
-     3. Обрабатывают ошибки и возвращают MCP-типы
+2. `_create_onec_client() -> OneCClient`
+   - **Ключевая логика выбора креденшилов:** `oauth2` — из `current_onec_credentials` (нет — `PermissionError`),
+     `none` — из конфигурации
 
-3. `get_capabilities() -> Dict`
+3. `_get_onec_client(ctx) -> OneCClient`
+   - stdio и SSE: клиент из `ctx.lifespan_context`
+   - Streamable HTTP: клиент из `Connection.state`; создаётся при первом обращении, закрывается через
+     `Connection.exit_stack`. Connection — это сессия у ревизий до `2025-11-25` и один запрос у `2026-07-28`
+
+4. `async _open_http_session(ctx, call_next)`
+   - Middleware `streamable_server`: на `initialize` создаёт клиента сессии и вызывает `check_health()`.
+     Отказ 1С клиент получает ошибкой JSON-RPC
+
+5. `_create_server(**kwargs) -> Server`
+   - Передаёт обработчики в конструктор: `on_list_tools`, `on_call_tool`, `on_list_resources`,
+     `on_read_resource`, `on_list_prompts`, `on_get_prompt`
+   
+   - Все обработчики (`_handle_*`) принимают `(ctx, params)`:
+     1. Получают `onec_client` через `_get_onec_client(ctx)`
+     2. Делегируют вызов в `onec_client.{метод}()`
+     3. Обрабатывают ошибки и возвращают полный результат MCP (`ListToolsResult`, `CallToolResult` и т. д.)
+   - Исключение из `on_call_tool` SDK 2.x отдаёт ошибкой JSON-RPC без текста, поэтому `CallToolResult(is_error=True)`
+     обработчик собирает сам
+   - Аргументы `tools/call` проверяет `_validate_arguments()` по `inputSchema`: SDK 2.x этого не делает
+
+6. `get_capabilities() -> Dict`
    - Декларация capabilities сервера: tools, resources, prompts с listChanged
 
-4. `get_initialization_options() -> InitializationOptions`
+7. `get_initialization_options() -> InitializationOptions`
    - Опции для инициализации MCP соединения
 
 **Зависимости:**
@@ -339,7 +342,7 @@ class MCPHttpServer:
 	def __init__(self, config: Config):
 		self.config = config
 		self.mcp_proxy = MCPProxy(config)
-		self.streamable_session_manager = StreamableHTTPSessionManager(self.mcp_proxy.server)
+		self.streamable_session_manager = StreamableHTTPSessionManager(self.mcp_proxy.streamable_server)
 		
 		# OAuth2 (если включено)
 		if config.auth_mode == "oauth2":
@@ -702,11 +705,11 @@ python -m src.py_server http \
 from mcp import types
 
 # Tools
-types.Tool(name: str, description: str, inputSchema: dict)
-types.CallToolResult(content: List[Content], isError: bool)
+types.Tool(name: str, description: str, input_schema: dict)
+types.CallToolResult(content: List[ContentBlock], is_error: bool)
 
 # Resources
-types.Resource(uri: str, name: str, description: str, mimeType: Optional[str])
+types.Resource(uri: str, name: str, description: str, mime_type: Optional[str])
 types.ReadResourceResult(contents: List[ResourceContents])
 
 # Prompts
@@ -715,7 +718,7 @@ types.GetPromptResult(description: str, messages: List[PromptMessage])
 
 # Content types
 types.TextContent(type="text", text: str)
-types.ImageContent(type="image", data: str, mimeType: str)
+types.ImageContent(type="image", data: str, mime_type: str)
 ReadResourceContents(content: str | bytes, mime_type: str)
 ```
 
@@ -849,8 +852,8 @@ Tuple[str, str]  # (username, password) в current_onec_credentials
 2. **MCPProxy handlers:**
    - Перехват исключений от OneCClient
    - Возврат MCP-совместимых ошибок:
-     - `types.CallToolResult(content=[TextContent(text="Ошибка...")], isError=True)`
-     - `types.ReadResourceResult(contents=[TextResourceContents(text="Ошибка...")])`
+     - `types.CallToolResult(content=[TextContent(text="Ошибка...")], is_error=True)`
+     - `resources/read` → `MCPError` (ошибка JSON-RPC с текстом 1С)
 
 3. **HTTP Server:**
    - OAuth2 ошибки → HTTP 400/401/503 с JSON: `{"error": "...", "error_description": "..."}`
@@ -898,7 +901,7 @@ elif content_type == "audio":
 	content.append(types.AudioContent(
 		type="audio",
 		data=item.get("data"),
-		mimeType=item.get("mimeType")
+		mime_type=item.get("mimeType")
 	))
 ```
 
@@ -997,7 +1000,7 @@ class MultiBaseOneCClient:
 При работе с `current_onec_credentials`:
 
 ```python
-# ПРАВИЛЬНО - установка в middleware, чтение в lifespan
+# ПРАВИЛЬНО - установка в middleware, чтение в _create_onec_client
 current_onec_credentials.set((login, password))
 creds = current_onec_credentials.get()
 

@@ -44,6 +44,8 @@
 
 Подключите MCP-клиент (например, Cursor) к опубликованному HTTP-сервису (`.../ваша_база/hs/mcp/`). Примеры настроек для разных клиентов находятся в папке [`mcp_client_settings/`](./mcp_client_settings/).
 
+> **Kilo Code:** в текущих версиях серверы описываются в `kilo.json` или `kilo.jsonc` под ключом `mcp` (пример: [`kilocode/kilo.json`](./mcp_client_settings/kilocode/kilo.json)). Прежний формат с ключом `mcpServers` ([`kilocode/mcp.json`](./mcp_client_settings/kilocode/mcp.json)) оставлен для старых версий расширения с файлом `.kilocode/mcp.json`.
+
 ## Варианты подключения
 
 ### Вариант 1: Прямое подключение к 1С

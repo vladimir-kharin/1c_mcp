@@ -580,8 +580,8 @@ class OAuth2Service:
 ### JSON-RPC методы
 
 #### Tools:
-- `tools/list` → `{"tools": [...]}`
-- `tools/call` → `{"content": [...], "isError": false}`
+- `tools/list` → `{"tools": [...]}`; кроме `name`, `description` и `inputSchema` прокси передаёт клиенту `title`, `annotations` и `outputSchema`, если 1С их прислала
+- `tools/call` → `{"content": [...], "isError": false}`; `structuredContent` передаётся, если это объект JSON. Типы содержимого: `text`, `image`, `audio`, `resource_link`, `resource`, остальные превращаются в текст
 
 #### Resources:
 - `resources/list` → `{"resources": [...]}`
@@ -703,7 +703,7 @@ from mcp import types
 
 # Tools
 types.Tool(name: str, description: str, inputSchema: dict)
-types.CallToolResult(content: List[Content], isError: bool)
+types.CallToolResult(content: List[Content], structuredContent: Optional[dict], isError: bool)
 
 # Resources
 types.Resource(uri: str, name: str, description: str, mimeType: Optional[str])
@@ -891,16 +891,15 @@ logger.error("Ошибка, требует внимания")
 
 ### 2. Новые типы контента
 
-В `OneCClient.call_tool()` и `read_resource()`:
+Тип, который уже есть в SDK, для `OneCClient.call_tool()` достаточно добавить в `_PASS_THROUGH_CONTENT`:
 
 ```python
-elif content_type == "audio":
-	content.append(types.AudioContent(
-		type="audio",
-		data=item.get("data"),
-		mimeType=item.get("mimeType")
-	))
+_PASS_THROUGH_CONTENT = {
+    "audio": types.AudioContent,
+}
 ```
+
+Содержимое ресурсов разбирает `read_resource()`.
 
 ### 3. Новые OAuth2 grant types
 

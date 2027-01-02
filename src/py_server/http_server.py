@@ -3,9 +3,11 @@
 import asyncio
 import json
 import logging
-from typing import Dict, Any, Optional
+import re
 from contextlib import asynccontextmanager
-from urllib.parse import urlencode, parse_qs, urlparse
+from html import escape
+from typing import Dict, Any, Optional
+from urllib.parse import urlencode, parse_qs, urlsplit
 
 from fastapi import FastAPI, Request, Response, HTTPException, Form
 from fastapi.responses import StreamingResponse, HTMLResponse, RedirectResponse, JSONResponse
@@ -109,6 +111,7 @@ class MCPHttpServer:
 				refresh_ttl=config.oauth2_refresh_ttl
 			)
 			logger.info("OAuth2 авторизация включена")
+			self._allowed_redirect_uris = self._read_allowed_redirect_uris()
 		
 		self.app = FastAPI(
 			title="1C MCP Proxy",
@@ -386,46 +389,78 @@ class MCPHttpServer:
 		if self.config.auth_mode == "oauth2":
 			self._register_oauth2_routes()
 	
-	def _is_redirect_uri_allowed(self, redirect_uri: str) -> bool:
-		"""Проверить redirect_uri по списку из MCP_OAUTH2_ALLOWED_REDIRECT_URIS.
+	def _read_allowed_redirect_uris(self) -> set[str]:
+		"""Проверить настройку один раз при запуске OAuth2."""
+		value = (self.config.oauth2_allowed_redirect_uris or "").strip()
+		if not value:
+			return set()
+		if value == "*":
+			logger.warning(
+				"MCP_OAUTH2_ALLOWED_REDIRECT_URIS=*: проверка списка отключена. "
+				"Код авторизации может уйти на чужой адрес."
+			)
+			return {"*"}
+		if "*" in value:
+			raise ValueError(
+				"MCP_OAUTH2_ALLOWED_REDIRECT_URIS: шаблоны больше не поддерживаются. "
+				"Удалите шаблоны localhost, 127.0.0.1 и [::1]. Для внешних клиентов "
+				"укажите полные адреса возврата через запятую без '*'."
+			)
+		allowed = {uri.strip() for uri in value.split(",")}
+		if not all(self._valid_redirect_uri(uri) for uri in allowed):
+			raise ValueError(
+				"MCP_OAUTH2_ALLOWED_REDIRECT_URIS: укажите полные адреса возврата "
+				"без имени пользователя, пароля и фрагмента (#) через запятую."
+			)
+		return allowed
 
-		Список не задан (по умолчанию) — принимается любой адрес.
-		Элемент списка с '*' на конце — совпадение по префиксу.
-		Для loopback-адресов (localhost, 127.0.0.1, ::1) порт игнорируется —
-		локальные клиенты слушают случайный порт (RFC 8252).
-		"""
-		allowed = self.config.oauth2_allowed_redirect_uris
-		if not allowed:
-			return True
-
+	@staticmethod
+	def _valid_redirect_uri(uri: str) -> bool:
+		# Не позволяем парсеру незаметно отбросить пробелы или управляющие символы.
+		if not uri or not uri.isprintable() or " " in uri or "\\" in uri or "#" in uri:
+			return False
 		try:
-			requested = urlparse(redirect_uri)
+			parts = urlsplit(uri)
+			if not parts.scheme or parts.username is not None or parts.port == 0:
+				return False
+			if parts.scheme in ("http", "https"):
+				return bool(parts.hostname) and not parts.netloc.endswith(":")
+			# Клиенты с собственной схемой могут использовать URI вида app:/callback.
+			return parts.scheme not in ("javascript", "data", "file", "vbscript") and bool(parts.netloc or parts.path)
 		except ValueError:
 			return False
 
-		loopback_hosts = ("localhost", "127.0.0.1", "::1")
+	def _is_redirect_uri_allowed(self, redirect_uri: str) -> bool:
+		if not self._valid_redirect_uri(redirect_uri):
+			return False
+		parts = urlsplit(redirect_uri)
+		# Проверяем всю адресную часть, включая синтаксис порта. Путь выбирает клиент.
+		if parts.scheme in ("http", "https") and re.fullmatch(
+			r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?", parts.netloc, re.ASCII | re.IGNORECASE
+		):
+			return True
+		return "*" in self._allowed_redirect_uris or redirect_uri in self._allowed_redirect_uris
 
-		for pattern in (p.strip() for p in allowed.split(",")):
-			if not pattern:
-				continue
-			if pattern.endswith("*"):
-				if redirect_uri.startswith(pattern[:-1]):
-					return True
-			elif redirect_uri == pattern:
-				return True
-			else:
-				try:
-					allowed_uri = urlparse(pattern)
-				except ValueError:
-					continue
-				if (allowed_uri.hostname in loopback_hosts
-						and requested.hostname == allowed_uri.hostname
-						and requested.scheme == allowed_uri.scheme
-						and requested.path == allowed_uri.path
-						and requested.query == allowed_uri.query):
-					return True
-
-		return False
+	def _redirect_uri_error(self, redirect_uri: str) -> HTMLResponse:
+		logger.warning("Отклонён redirect_uri при авторизации OAuth2")
+		if self._valid_redirect_uri(redirect_uri) and not any(c in redirect_uri for c in "*,"):
+			address = escape(redirect_uri)
+			message = (
+				f"<p>Приложение запросило адрес <code>{address}</code></p>"
+				"<p>Сверьте его с документацией или настройками приложения. "
+				"Только если адрес совпадает и вы доверяете приложению, добавьте его "
+				"в <code>MCP_OAUTH2_ALLOWED_REDIRECT_URIS</code> в файле <code>.env</code> прокси. "
+				"Если список уже есть, допишите адрес через запятую. Для пустого списка:</p>"
+				f"<pre>MCP_OAUTH2_ALLOWED_REDIRECT_URIS={address}</pre>"
+				"<p>Перезапустите прокси и повторите подключение.</p>"
+			)
+		else:
+			message = "<p>Проверьте формат redirect_uri в настройках приложения.</p>"
+		return HTMLResponse(
+			content=f'<!doctype html><html lang="ru"><body><h1>Адрес возврата не разрешён</h1>{message}</body></html>',
+			status_code=400,
+			headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'"}
+		)
 
 	def _register_oauth2_routes(self):
 		"""Регистрация OAuth2 маршрутов."""
@@ -537,11 +572,7 @@ class MCPHttpServer:
 				)
 
 			if not self._is_redirect_uri_allowed(redirect_uri):
-				logger.warning(f"Отклонён redirect_uri, отсутствующий в MCP_OAUTH2_ALLOWED_REDIRECT_URIS: {redirect_uri}")
-				return HTMLResponse(
-					content="<html><body><h1>Ошибка</h1><p>redirect_uri не входит в список разрешённых</p></body></html>",
-					status_code=400
-				)
+				return self._redirect_uri_error(redirect_uri)
 
 			# Сохраняем параметры в query для формы
 			query_params = urlencode({
@@ -603,11 +634,7 @@ class MCPHttpServer:
 				)
 
 			if not self._is_redirect_uri_allowed(redirect_uri):
-				logger.warning(f"Отклонён redirect_uri, отсутствующий в MCP_OAUTH2_ALLOWED_REDIRECT_URIS: {redirect_uri}")
-				return HTMLResponse(
-					content="<html><body><h1>Ошибка</h1><p>redirect_uri не входит в список разрешённых</p></body></html>",
-					status_code=400
-				)
+				return self._redirect_uri_error(redirect_uri)
 
 			# Валидация креденшилов через вызов к 1С health endpoint
 			try:

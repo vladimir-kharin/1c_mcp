@@ -347,9 +347,9 @@ class MCPHttpServer:
 			self.oauth2_service = OAuth2Service(store, code_ttl, access_ttl, refresh_ttl)
 		
 		self.app = FastAPI(...)
-		# Middleware: CORS → OAuth2Bearer
-		self.app.add_middleware(CORSMiddleware, ...)
+		# Запрос проходит CORS → OAuth2Bearer: добавленный последним выполняется первым
 		self.app.add_middleware(OAuth2BearerMiddleware, ...)
+		self.app.add_middleware(CORSMiddleware, ...)
 		
 		self._mount_transports()
 		self._register_routes()

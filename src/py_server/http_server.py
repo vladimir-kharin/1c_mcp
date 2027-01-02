@@ -117,20 +117,23 @@ class MCPHttpServer:
 			lifespan=self._lifespan
 		)
 		
-		# Настройка CORS
+		# Добавляем OAuth2 middleware
+		self.app.add_middleware(
+			OAuth2BearerMiddleware,
+			oauth2_service=self.oauth2_service,
+			auth_mode=config.auth_mode
+		)
+		
+		# Настройка CORS. Добавляется последним, то есть выполняется первым: предварительный
+		# запрос браузера (OPTIONS) идёт без токена, а ответу 401 тоже нужны заголовки CORS
 		self.app.add_middleware(
 			CORSMiddleware,
 			allow_origins=config.cors_origins,
 			allow_credentials=True,
 			allow_methods=["*"],
 			allow_headers=["*"],
-		)
-		
-		# Добавляем OAuth2 middleware
-		self.app.add_middleware(
-			OAuth2BearerMiddleware,
-			oauth2_service=self.oauth2_service,
-			auth_mode=config.auth_mode
+			# Без этого скрипт на странице не прочитает номер сессии и причину 401
+			expose_headers=["Mcp-Session-Id", "WWW-Authenticate"] if config.auth_mode == "oauth2" else [],
 		)
 		
 		# Монтируем транспорты

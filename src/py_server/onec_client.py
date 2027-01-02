@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_CHECK_SERVICE_HINT = "Проверьте, что по этому адресу отвечает HTTP-сервис расширения MCP_Сервер, а не другая страница."
+
 _UC_QUERY_RE = re.compile(r"([?&]uc=)[^&#'\"\s]+", re.IGNORECASE)
 
 
@@ -75,21 +77,30 @@ class OneCClient:
             request_body = json.dumps(rpc_request, ensure_ascii=False)
             response_text = await self._transport.send(request_body)
 
-            rpc_response = json.loads(response_text)
+            try:
+                rpc_response = json.loads(response_text)
+            except json.JSONDecodeError as e:
+                kind = "не JSON" if response_text.strip() else "пустой ответ"
+                logger.error(f"Ошибка парсинга JSON ответа RPC: {e}")
+                raise ValueError(f"1С вернула {kind} вместо ответа JSON-RPC. {_CHECK_SERVICE_HINT}") from e
             logger.debug(f"JSON-RPC ответ: {rpc_response}")
 
+            # Результат любого метода MCP — объект. Без этой проверки ответ {} выглядел бы
+            # как успешный вызов с пустым содержимым
+            if not isinstance(rpc_response, dict) or not (
+                isinstance(rpc_response.get("error"), dict) or isinstance(rpc_response.get("result"), dict)
+            ):
+                raise ValueError(f"В ответе 1С нет ни result, ни error (не JSON-RPC). {_CHECK_SERVICE_HINT}")
+
             # Проверяем на ошибки JSON-RPC
-            if "error" in rpc_response:
+            if isinstance(rpc_response.get("error"), dict):
                 error = rpc_response["error"]
                 raise Exception(f"JSON-RPC ошибка {error.get('code', 'unknown')}: {error.get('message', 'Unknown error')}")
 
-            return rpc_response.get("result", {})
+            return rpc_response["result"]
 
         except httpx.HTTPError as e:
             logger.error(f"Ошибка HTTP при вызове RPC: {e}")
-            raise
-        except json.JSONDecodeError as e:
-            logger.error(f"Ошибка парсинга JSON ответа RPC: {e}")
             raise
 
     async def list_tools(self) -> List[types.Tool]:

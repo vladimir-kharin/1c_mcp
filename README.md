@@ -123,7 +123,7 @@ docker-compose up -d
 
 ## Лицензия
 
-MIT License
+[MIT License](./LICENSE)
 
 ## Поддержка и развитие
 

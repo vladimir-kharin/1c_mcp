@@ -456,6 +456,10 @@ class MCPHttpServer:
 				netloc = request.headers.get("host", f"{request.client.host}:{request.url.port}")
 				base_url = f"{scheme}://{netloc}"
 			
+			# Как в generate_prm_document: иначе адреса получаются с "//", а issuer
+			# не совпадает с authorization_servers
+			base_url = base_url.rstrip('/')
+			
 			return {
 				"issuer": base_url,
 				"authorization_endpoint": f"{base_url}/authorize",

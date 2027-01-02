@@ -28,10 +28,32 @@ _UC_QUERY_RE = re.compile(r"([?&]uc=)[^&#'\"\s]+", re.IGNORECASE)
 def mask_unlock_code(text: str) -> str:
     """Заменить в тексте значение параметра uc (код разрешения) на ***.
 
-    Нужно для текстов ошибок, которые уходят клиенту: текст
+    Нужно для текстов ошибок, которые уходят клиенту, и для лога: текст
     httpx.HTTPStatusError содержит полный URL запроса к 1С.
     """
     return _UC_QUERY_RE.sub(r"\1***", text)
+
+
+class UnlockCodeFormatter(logging.Formatter):
+    """Маскирует код разрешения в готовой строке лога, включая traceback."""
+
+    def __init__(self, base: logging.Formatter):
+        super().__init__()
+        self._base = base
+
+    def format(self, record: logging.LogRecord) -> str:
+        return mask_unlock_code(self._base.format(record))
+
+
+def mask_unlock_code_in_log(*logger_names: Optional[str]) -> None:
+    """Включить маскировку кода разрешения в обработчиках логгеров (None - корневой).
+
+    Подключается к обработчикам, а не к логгерам: фильтр логгера не действует
+    на записи дочерних, а URL запроса пишет и httpx.
+    """
+    for name in logger_names:
+        for handler in logging.getLogger(name).handlers:
+            handler.setFormatter(UnlockCodeFormatter(handler.formatter or logging.Formatter()))
 
 
 class OneCClient:

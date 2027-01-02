@@ -23,6 +23,9 @@ current_onec_credentials: contextvars.ContextVar[Optional[Tuple[str, str]]] = co
 	default=None
 )
 
+# HTTP-сервер уже проверил 1С перед открытием сессии, повторять проверку в _lifespan не нужно
+onec_health_checked: contextvars.ContextVar[bool] = contextvars.ContextVar('onec_health_checked', default=False)
+
 
 class MCPProxy:
 	"""MCP-прокси сервер для взаимодействия с 1С."""
@@ -76,8 +79,9 @@ class MCPProxy:
 		
 		try:
 			# Проверяем подключение к 1С
-			await onec_client.check_health()
-			logger.debug("Успешное подключение к 1С (проверка health)")
+			if not onec_health_checked.get():
+				await onec_client.check_health()
+				logger.debug("Успешное подключение к 1С (проверка health)")
 			
 			logger.debug("MCP сервер готов к работе")
 			yield {"onec_client": onec_client}

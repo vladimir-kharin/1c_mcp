@@ -8,7 +8,7 @@ OneCClient — транспортно-независимое ядро: форм�
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Union, TYPE_CHECKING
 import httpx
 from mcp import types
 from mcp.server.lowlevel.helper_types import ReadResourceContents
@@ -32,6 +32,25 @@ def mask_unlock_code(text: str) -> str:
     httpx.HTTPStatusError содержит полный URL запроса к 1С.
     """
     return _UC_QUERY_RE.sub(r"\1***", text)
+
+
+def _to_mcp_content(item: Dict[str, Any]) -> Union[types.TextContent, types.ImageContent]:
+    """Преобразовать элемент содержимого из ответа 1С в тип MCP."""
+    content_type = item.get("type")
+
+    if content_type == "text":
+        return types.TextContent(type="text", text=item.get("text", ""))
+
+    if content_type == "image":
+        return types.ImageContent(
+            type="image",
+            data=item.get("data", ""),
+            mimeType=item.get("mimeType", "image/png")
+        )
+
+    # Неизвестный тип - логируем предупреждение и обрабатываем как текст
+    logger.warning(f"Неизвестный тип контента: {content_type}, обрабатываем как текст")
+    return types.TextContent(type="text", text=str(item.get("text", item)))
 
 
 class OneCClient:
@@ -131,28 +150,7 @@ class OneCClient:
         content = []
         if "content" in result:
             for item in result["content"]:
-                content_type = item.get("type")
-
-                if content_type == "text":
-                    content.append(types.TextContent(
-                        type="text",
-                        text=item.get("text", "")
-                    ))
-
-                elif content_type == "image":
-                    content.append(types.ImageContent(
-                        type="image",
-                        data=item.get("data", ""),
-                        mimeType=item.get("mimeType", "image/png")
-                    ))
-
-                else:
-                    # Неизвестный тип - логируем предупреждение и обрабатываем как текст
-                    logger.warning(f"Неизвестный тип контента: {content_type}, обрабатываем как текст")
-                    content.append(types.TextContent(
-                        type="text",
-                        text=str(item.get("text", item))
-                    ))
+                content.append(_to_mcp_content(item))
 
         return types.CallToolResult(
             content=content,
@@ -282,14 +280,9 @@ class OneCClient:
         messages = []
         if "messages" in result:
             for msg_data in result["messages"]:
-                content = types.TextContent(
-                    type="text",
-                    text=msg_data.get("content", {}).get("text", "")
-                )
-
                 message = types.PromptMessage(
                     role=msg_data.get("role", "user"),
-                    content=content
+                    content=_to_mcp_content(msg_data.get("content", {"type": "text"}))
                 )
                 messages.append(message)
 

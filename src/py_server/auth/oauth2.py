@@ -245,6 +245,10 @@ class OAuth2Service:
 		Returns:
 			True если валидно
 		"""
+		# По RFC 7636 verifier состоит из символов ASCII, другой заведомо не подходит
+		if not code_verifier.isascii():
+			return False
+		
 		# Вычисляем SHA256 от verifier
 		verifier_hash = hashlib.sha256(code_verifier.encode('ascii')).digest()
 		# Base64url encoding (без padding)
